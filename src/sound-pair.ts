@@ -5,13 +5,14 @@ type Hooks = {readyToPlay?:()=>Promise<void>;play:(text:string)=>Promise<void>;s
 const hex=(n:number)=>n.toString(16).padStart(4,'0');
 export function pairSound(note:string,id:string,h:Hooks,random=Math.random,options:{resume?:SoundCheckpoint;quiet?:boolean;slow?:boolean}={}) {
   const frames=note?makeFrames(note,id):[], outgoing=noteFingerprint(note), resume=options.resume;
-  const stageNames=['seek','wait-first','sending-first','wait-reply','sending-reply','wait-feedback','done'] as const;
-  let stage:typeof stageNames[number]='seek', peer='', playing=false, stopped=false, isFirst=false, resuming=false, remoteFingerprint='';
+  const stageNames=['seek','wait-first','sending-first','wait-reply','sending-reply','wait-feedback','linger','done'] as const;
+  let stage:typeof stageNames[number]='seek', peer='', lastAnswer=0, playing=false, stopped=false, isFirst=false, resuming=false, remoteFingerprint='';
   let turn=0;
+  let retryTimer:ReturnType<typeof setTimeout>|undefined;
   let timer:ReturnType<typeof setTimeout>|undefined, deadline:ReturnType<typeof setTimeout>|undefined;
   let received=new Assembly(), incoming='';
   const receivedFrames=new Map<number,string>(),sent=new Set<number>(resume?.sent);
-  function clear(){clearTimeout(timer);clearTimeout(deadline);}
+  function clear(){clearTimeout(timer);clearTimeout(deadline);clearTimeout(retryTimer);}
   function stop(){stopped=true;clear();}
   function fail(message:string){if(stopped)return;stop();h.fail(message);}
   function timeout(ms:number){clearTimeout(deadline);deadline=setTimeout(()=>fail('The other device stopped responding. No changes made.'),ms);}
@@ -20,7 +21,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
   const pause=(ms:number)=>new Promise<void>(yes=>setTimeout(yes,ms));
   const control=(kind:string,to=peer,a=frames.length,b=0)=>`SP2${kind}${id}${to}${hex(a)}${hex(b)}${outgoing}`;
   async function send(first:boolean,from:number,to:number){
-    stage=first?'sending-first':'sending-reply';const slot=++turn;clearTimeout(deadline);
+    stage=first?'sending-first':'sending-reply';const slot=++turn;clearTimeout(deadline);clearTimeout(retryTimer);
     h.status(from===to&&resuming?'Checking which chunks the other device still needs…':'Sending: keep devices close…');h.progress('send',sent.size,frames.length);
     await pause(850);
     for(let i=from;i<to;i++){if(stopped||slot!==turn)return;await play(frames[i]);if(stopped||slot!==turn)return;sent.add(i);checkpoint();h.progress('send',sent.size,frames.length);await pause(550);}
@@ -28,12 +29,14 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
     await play(control('E'));
     if(stopped||slot!==turn)return;
     stage='wait-feedback';h.status('Waiting for the other device to acknowledge…');timeout(45_000);
+    const resend=()=>{retryTimer=setTimeout(async()=>{if(stopped||slot!==turn||stage!=='wait-feedback')return;try{await play(control('E'));if(!stopped&&slot===turn&&stage==='wait-feedback')resend();}catch{fail('Could not retry sound. No changes made.');}},12_000+random()*1600);};
+    resend();
   }
   function seek(afterHello=false){timer=setTimeout(async()=>{
     if(stage!=='seek'||stopped)return;
     h.status('Waiting for a clear channel to pair…');
     try{await play(control(resume?'R':'H',resume?.peer??'000000'));if(stage==='seek'&&!stopped)seek(true);}catch{fail('Could not play the pairing tone.');}
-  },(afterHello?(options.quiet?8500:4000):650)+random()*(afterHello?5300:3800));}
+  },(afterHello?(resume?11_000:options.quiet?8500:4000):650)+random()*(afterHello?5300:3800));}
   function takeFrame(text:string,report:boolean){
     if(!text.startsWith(`SN2${peer}`)||text.slice(17,25)!==remoteFingerprint)return;
     const part=received.add(new TextEncoder().encode(text));if(!part)return;
@@ -47,7 +50,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
     peer=from;remoteFingerprint=fingerprint;isFirst=first;resuming=retry;
     incoming='';received=new Assembly();receivedFrames.clear();
     for(const frame of kept)takeFrame(frame,false);
-    clearTimeout(timer);checkpoint();h.status('Listening: waiting for the other device…');if(!options.quiet)timeout(45_000);
+    clearTimeout(timer);clearTimeout(retryTimer);checkpoint();h.status('Listening: waiting for the other device…');if(!options.quiet)timeout(45_000);
     else{clearTimeout(deadline);deadline=setTimeout(()=>fail('Quiet tones did not get a reply. Retry with audible sound on both devices.'),27_000);}
   }
   function finish(){stage='done';stop();h.done(incoming);}
@@ -60,6 +63,8 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
       if(from===id||a>6000||b>6000||resume&&from!==resume.peer)return;
       if((stage==='seek'&&kind==='H'&&!resume&&to==='000000')||(kind==='R'&&to===id&&((stage==='seek'&&!!resume)||from===peer))){
         const retry=kind==='R'||!!resume;
+        if(retry&&peer===from&&Date.now()-lastAnswer<15_000)return;
+        if(retry)lastAnswer=Date.now();
         paired(from,fingerprint,false,retry);stage='wait-first';
         const offer=turn;
         // No common wall clock is needed. Acknowledgement and quiet guards
@@ -78,6 +83,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
       }
       if(to!==id||from!==peer||fingerprint!==remoteFingerprint)return;
       if(kind==='Q'&&stage==='wait-feedback'&&a<b&&b<=frames.length){await send(isFirst,a,b);return;}
+      if(kind==='E'&&stage==='linger'){await pause(1050);await play(control('A'));return;}
       if(kind==='E'&&(stage==='wait-first'||stage==='wait-reply')){
         const initial=stage==='wait-first';
         if(a&&!incoming){
@@ -87,12 +93,15 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
           timeout(45_000);await pause(850);await play(control('Q',peer,start,end));return;
         }
         h.progress('receive',a,a);clearTimeout(deadline);await pause(850);
-        await play(control(initial?'K':'A'));
-        if(stopped)return;
-        if(initial){await send(false,0,resuming?0:frames.length);return;}
-        finish();return;
+        if(initial){await play(control('K'));if(!stopped)await send(false,0,resuming?0:frames.length);return;}
+        stage='linger';
+        await play(control('A'));
+        // Keep listening long enough to acknowledge the sender's retry.
+        // The completed note is passed to the app once, not on each reply.
+        if(!stopped)deadline=setTimeout(finish,22_000);
+        return;
       }
-      if(kind==='K'&&stage==='wait-feedback'&&isFirst){stage='wait-reply';h.status('Listening: receiving the other note…');timeout(45_000);return;}
+      if(kind==='K'&&stage==='wait-feedback'&&isFirst){clearTimeout(retryTimer);stage='wait-reply';h.status('Listening: receiving the other note…');timeout(45_000);return;}
       if(kind==='A'&&stage==='wait-feedback'&&!isFirst){finish();}
       return;
     }
