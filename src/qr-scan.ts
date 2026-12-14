@@ -17,3 +17,21 @@ export function qrScanner(){
   return {frame,method:'jsQR',found};
  };
 }
+
+export function qrGridScanner(){
+ const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)throw new Error('Canvas unavailable');
+ const single=qrScanner();let frames=0;
+ return async(video:HTMLVideoElement)=>{
+  const frame=++frames, found=new Set<string>(), w=video.videoWidth,h=video.videoHeight;
+  const side=Math.min(w,h)*(frame%2===0?.86:1), x=(w-side)/2,y=(h-side)/2;
+  const tile=(l:number,t:number,s:number)=>{
+   const dim=Math.max(1,Math.round(Math.min(580,s)));canvas.width=dim;canvas.height=dim;
+   ctx.drawImage(video,l,t,s,s,0,0,dim,dim);const img=ctx.getImageData(0,0,dim,dim);
+   const code=jsQR(img.data,dim,dim,{inversionAttempts:'dontInvert'})?.data;if(code)found.add(code);
+  };
+  for(let i=0;i<4;i++)tile(x+(i%2)*side*.46,y+Math.floor(i/2)*side*.46,side*.54);
+  if(found.size<2){tile(x,y+side*.23,side*.54);tile(x+side*.46,y+side*.23,side*.54);}
+  if(!found.size||frame%4===0){const code=(await single(video)).found;if(code)found.add(code);}
+  return {frame,method:'jsQR grid',codes:[...found]};
+ };
+}
