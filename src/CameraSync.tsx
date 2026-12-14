@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {localDeviceId,readPair,createBaseline,savePair,offerDelta,chooseDelta,type PairOffer} from './sync-delta';
 import {syncSound} from './sound';
 import QRCode from 'qrcode';
 import {visualFrames,visualId,VisualReceive} from './visual-protocol';
@@ -14,7 +15,9 @@ export default function CameraSync({note,complete,undo,mixed=false}:Props){
  const [audioProgress,setAudioProgress]=useState<Partial<Record<'send'|'receive',{n:number;t:number}>>>({});
  const [audioQuality,setAudioQuality]=useState<number>();
  const run=useRef<{stop:()=>void}|null>(null);
- const [active,setActive]=useState(false),[status,setStatus]=useState(''),[progress,setProgress]=useState({count:0,total:0,eta:0}),[rear,setRear]=useState(false),[preview,setPreview]=useState(false),[compact,setCompact]=useState(false);
+ const [active,setActive]=useState(false),[status,setStatus]=useState(''),[progress,setProgress]=useState({count:0,total:0,eta:0}),[rear,setRear]=useState(false),[preview,setPreview]=useState(false),[compact,setCompact]=useState(false),[same,setSame]=useState(false);
+ const [hasPair,setHasPair]=useState(false);
+ useEffect(()=>{if(!mixed)try{setHasPair(!!readPair(localStorage,localDeviceId(localStorage)));}catch{/* full Camera Sync works without a saved pair */}},[mixed]);
  useEffect(()=>{
   const area=codeArea.current,panel=screen.current;if(!active||!area||!panel)return;
   const viewport=window.visualViewport;
@@ -58,28 +61,44 @@ export default function CameraSync({note,complete,undo,mixed=false}:Props){
    view.srcObject=stream;await view.play();
    const [decoder,packed]=await Promise.all([import('jsqr'),packSoundNote(note)]);
    if(closed)return;
-   const id=visualId(), outgoing=visualFrames(packed,id), incoming=new VisualReceive();
+   const id=visualId(), incoming=new VisualReceive();
+   let outgoing=visualFrames(packed,id), remoteId='', selecting=false, paired=false;
+   let self='';try{if(!mixed)self=localDeviceId(localStorage);}catch{/* full transfer */}
+   const baseline=self?readPair(localStorage,self):undefined;
+   const offer=offerDelta(self,baseline,note,same);
+   const hello=mixed?`SQ1H|${id}`:`SQ2H|${id}|${offer.id}|${offer.expected}|${offer.marker}`;
    let peer='', peerAck=false, incomingText:string|undefined, incomingDigest='', pos=0, tick=0, firstAt=0, seenAt=0, result='', decoding=false;
    const cx=document.createElement('canvas'), ctx=cx.getContext('2d',{willReadFrequently:true});
    if(!ctx)throw new Error('Missing capture context');
    const show=()=>{
     if(closed)return;
     const ack=incomingText!==undefined&&peer?`SQ1A|${id}|${peer}|${incomingDigest}`:'';
-    const code=!peer||tick%9===0?`SQ1H|${id}`:ack&&(peerAck||tick%3===0)?ack:outgoing.frames[pos++%outgoing.frames.length];
+    const code=!paired||tick%9===0?hello:ack&&(peerAck||tick%3===0)?ack:outgoing.frames[pos++%outgoing.frames.length];
     tick++;void QRCode.toCanvas(canvas,code,{width:576,margin:4,errorCorrectionLevel:'M'}).catch(()=>fail('Could not show a QR. Use Sound or .txt instead.'));
    };
    function finish(){
     if(incomingText===undefined||!peerAck||result)return;
     result=apply(incomingText,'Camera');
+    if(self&&remoteId&&(result.startsWith('Synced: added')||result.startsWith('Already in sync')||result==='Sync finished. No incoming lines.')){void createBaseline(self,remoteId,[note,incomingText].filter(Boolean).join('\n')).then(next=>{if(savePair(localStorage,next))setHasPair(true);}).catch(()=>{});}
     setStatus(`Both devices verified the transfer. Keep cameras pointed for a moment. ${result}`);
     clearTimeout(timeout);
     linger=window.setTimeout(()=>finishMode(result),7000);
    }
    async function accept(raw:string){
     if(closed)return;
-    const h=/^SQ1H\|([0-9a-f]{16})$/.exec(raw);
-    if(h){if(!peer&&h[1]!==id){peer=h[1];setStatus('Paired. Keep each camera pointed at the other screen.');}return;}
-    if(!peer)return;
+    const h=mixed?/^SQ1H\|([a-f0-9]{16})$/.exec(raw):/^SQ2H\|([a-f0-9]{16})\|([a-f0-9]{24})?\|([a-f0-9]{24})?\|([a-f0-9]{64})?$/.exec(raw);
+    if(h){
+     if(!paired&&!selecting&&h[1]!==id){
+      selecting=true;peer=h[1];remoteId=h[2]??'';
+      const remote:PairOffer={id:remoteId,expected:h[3]??'',marker:h[4]??''};
+      const choice=chooseDelta(offer,remote,baseline,note);
+      try{if(choice.mode==='delta'){const diff=await packSoundNote(choice.note);if(closed)return;outgoing=visualFrames(diff,id);}
+       paired=true;setStatus(choice.mode==='delta'?'Same device verified. Sending only new lines.':'Paired. Sending a full copy.');
+      }catch{fail('Could not prepare Camera Sync. Nothing merged.');}
+     }
+     return;
+    }
+    if(!paired)return;
     if(raw===`SQ1A|${peer}|${id}|${outgoing.digest}`){peerAck=true;finish();return;}
     if(decoding||incomingText!==undefined)return;
     const part=incoming.add(raw,peer);if(!part)return;
@@ -106,6 +125,7 @@ export default function CameraSync({note,complete,undo,mixed=false}:Props){
  return <section className="camera-sync" aria-label="Camera sync">
   <p>{mixed?'Choose Mixed on both devices. Camera and sound run in parallel; the first complete transfer merges once. Both camera and microphone permissions may be requested.':'On both devices, open Camera Sync and point each camera at the other screen.'} The QR changes in place; the screen does not flash. Anyone nearby who scans or records a transfer could read the note.</p>
   <div className="row wrap"><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>void start()}>{mixed?'START MIXED SYNC':'START CAMERA SYNC'}</button><label><input type="checkbox" checked={rear} disabled={active} onChange={e=>setRear(e.target.checked)}/> Try rear camera</label></div>
+  {!mixed&&hasPair&&<label><input type="checkbox" checked={same} disabled={active} onChange={e=>setSame(e.target.checked)}/> Same device as last time? Try sending only new lines.</label>}
   {!navigator.mediaDevices?.getUserMedia&&<p>Camera access is unavailable here. Use Sound or .txt instead.</p>}
   <dialog ref={screen} className="camera-full" aria-label="Camera Sync full screen" onCancel={e=>{e.preventDefault();run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>
     <div className="camera-full-tools"><button className="secondary" onClick={()=>{run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>{mixed?'STOP SYNC':'STOP CAMERA'}</button><button className="secondary" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{preview?'HIDE PREVIEW':'SHOW PREVIEW'}</button><button className="secondary" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'LARGER QR':'SMALLER QR'}</button></div>
