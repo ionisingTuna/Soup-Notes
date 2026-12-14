@@ -12,10 +12,13 @@
     "predev": "node scripts/runtime.mjs && node scripts/ggwave-csp.mjs",
     "test": "node tests/smoke.mjs",
     "test:sound": "node --experimental-strip-types tests/sound.mjs",
-    "postbuild": "node scripts/check-dist.mjs"
+    "postbuild": "node scripts/check-dist.mjs",
+    "test:quick": "node tests/quick-release.mjs",
+    "verify:live": "node scripts/verify-live.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "4.3.2",
+    "fflate": "^0.8.4",
     "ggwave": "0.4.0",
     "jsqr": "1.4.0",
     "qrcode": "1.5.4",

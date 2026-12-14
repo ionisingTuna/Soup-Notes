@@ -69,7 +69,9 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
    let self='';try{if(!mixed)self=localDeviceId(localStorage);}catch{/* full transfer */}
    const baseline=self?readPair(localStorage,self):undefined;
    const offer=offerDelta(self,baseline,note,same);
-   const hello=turns?`SQ3${role==='first'?'A':'B'}|${id}`:mixed?`SQ1H|${id}`:`SQ2H|${id}|${offer.id}|${offer.expected}|${offer.marker}`;
+   const helloBase=turns?`SQ3${role==='first'?'A':'B'}|${id}`:mixed?`SQ1H|${id}`:`SQ2H|${id}|${offer.id}|${offer.expected}|${offer.marker}`;
+   const tickHello=(t:number)=>t%2===0?`${helloBase}|z1`:helloBase;
+   let peerZ=false;
    let peer='', peerAck=false, incomingText:string|undefined, incomingDigest='', pos=0, tick=0, firstAt=0, seenAt=0, result='', decoding=false, myVerify='', verifyDone=false;
    const single=qrScanner(),multiple=grid?qrGridScanner():undefined;let reading=false;
    let width:gridSize=grid?4:1,lastReport=0,requested=-1,reportAt=performance.now();
@@ -82,7 +84,7 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
     // Periodically show a large control QR. Payload slots keep advancing independently.
     const onReceiveTurn=turns&&(role==='second'?incomingText===undefined:peerAck);
     const vcode=myVerify&&!verifyDone?`SQ4V|${id}|${peer}|${myVerify}`:'';
-    const control=vcode&&tick%2===0?vcode:!paired||tick%9===0?hello:ack&&(peerAck||tick%3===0)?ack:grid&&(onReceiveTurn||tick%5===0)?`SQ2P|${id}|${peer}|${incoming.count}|${incoming.firstMissing()}|${incoming.mask()}`:'';
+    const control=vcode&&tick%2===0?vcode:!paired||tick%9===0?(mixed?helloBase:tickHello(tick)):ack&&(peerAck||tick%3===0)?ack:grid&&(onReceiveTurn||tick%5===0)?`SQ2P|${id}|${peer}|${incoming.count}|${incoming.firstMissing()}|${incoming.mask()}`:'';
     tick++;
     const count=control||outgoing.frames.length===1?1:width===4&&outgoing.frames.length>=4?4:width>=2?2:1;
     if(count===1){if(canvas.parentElement)canvas.parentElement.dataset.layout='single';draw(canvas,control||outgoing.frames[requested>=0&&tick%2===0?requested:pos++%outgoing.frames.length]);return;}
@@ -102,13 +104,14 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
    }
    async function accept(raw:string){
     if(closed)return;
-    const h=turns?new RegExp(`^SQ3${role==='first'?'B':'A'}\\|([a-f0-9]{16})$`).exec(raw):mixed?/^SQ1H\|([a-f0-9]{16})$/.exec(raw):/^SQ2H\|([a-f0-9]{16})\|([a-f0-9]{24})?\|([a-f0-9]{24})?\|([a-f0-9]{64})?$/.exec(raw);
+    const h=turns?new RegExp(`^SQ3${role==='first'?'B':'A'}\\|([a-f0-9]{16})(?:\\|(z1))?$`).exec(raw):mixed?/^SQ1H\|([a-f0-9]{16})$/.exec(raw):/^SQ2H\|([a-f0-9]{16})\|([a-f0-9]{24})?\|([a-f0-9]{24})?\|([a-f0-9]{64})?(?:\|(z1))?$/.exec(raw);
     if(h){
      if(!paired&&!selecting&&h[1]!==id){
-      selecting=true;peer=h[1];remoteId=h[2]??'';
+      selecting=true;peer=h[1];remoteId=turns?'':(h[2]??'');
       const remote:PairOffer={id:remoteId,expected:h[3]??'',marker:h[4]??''};
       const choice=chooseDelta(offer,remote,baseline,note);
-      try{if(choice.mode==='delta'){const diff=await packSoundNote(choice.note);if(closed)return;outgoing=visualFrames(diff,id);}
+      try{peerZ=!mixed&&h[h.length-1]==='z1';
+       if(choice.mode==='delta'||peerZ){const wire=await packSoundNote(choice.note,peerZ);if(closed)return;outgoing=visualFrames(wire,id);}
        paired=true;reportAt=performance.now();setStatus(turns?(role==='first'?'Turn 1: showing your note.':'Turn 1: scan the first device.'):(choice.mode==='delta'?'Same device verified. Sending only new lines.':'Paired. Sending a full copy.'));
       }catch{fail('Could not prepare Camera Sync. Nothing merged.');}
      }
