@@ -12,7 +12,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
   const audibleFlag=0x8000;
   let audible=options.quiet===false;
   const switchAudible=()=>{if(!audible){audible=true;h.status('Quiet data stalled. Switching this sync to audible…');}};
-  let turn=0, firstPass=false, cleanIncoming=0, payloadLevel=12, pairingLevel=12, controlRetries=0;
+  let turn=0, firstPass=false, cleanIncoming=0, payloadLevel=9, pairingLevel=9, controlRetries=0, sameNote=false;
   let retryTimer:ReturnType<typeof setTimeout>|undefined;
   let timer:ReturnType<typeof setTimeout>|undefined, deadline:ReturnType<typeof setTimeout>|undefined;
   let received=new Assembly(size), incoming='';
@@ -67,6 +67,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
     incoming='';firstPass=false;cleanIncoming=0;received=new Assembly(size);receivedFrames.clear();
     for(const frame of kept)takeFrame(frame,false);
     h.progress('send',sent.size,frames.length);h.progress('receive',receivedFrames.size,remoteTotal);
+    sameNote=version>=6&&fingerprint===outgoing;
     clearTimeout(timer);clearTimeout(retryTimer);checkpoint();h.status('Listening: waiting for the other device…');if(!options.quiet)timeout(45_000);
     else{clearTimeout(deadline);deadline=setTimeout(()=>fail('Quiet tones did not get a reply.'),15_000);}
   }
@@ -95,12 +96,14 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
         await pause(id<from?4600:850);if(stopped||offer!==turn||stage!=='wait-first')return;
         await play(control('Y',peer,frames.length,resuming?1:0));
         if(stopped||offer!==turn)return;
+        if(sameNote){stage='linger';clearTimeout(deadline);h.status('Already in sync. Confirming…');await pause(700);await play(control('D'));if(!stopped)deadline=setTimeout(finish,18_000);return;}
         if(id<from){isFirst=true;checkpoint();await send(true,0,resuming?0:frames.length);}
         return;
       }
       if(kind==='H'&&stage==='wait-first'&&!resuming&&from===peer&&to==='000000'&&!receivedFrames.size&&id>from){timeout(45_000);await pause(850);pairingLevel=Math.min(22,pairingLevel+4);await play(control('Y'),false,false,pairingLevel);return;}
       if(kind==='Y'&&to===id&&(stage==='seek'||(stage==='wait-first'&&from===peer&&!receivedFrames.size))){
         paired(from,fingerprint,id<from,b===1||resuming||!!resume,a);
+        if(sameNote){stage='linger';clearTimeout(deadline);h.status('Already in sync. Confirming…');await pause(700);await play(control('D'));if(!stopped)deadline=setTimeout(finish,18_000);return;}
         if(isFirst)await send(true,0,resuming?0:frames.length);else stage='wait-first';
         return;
       }

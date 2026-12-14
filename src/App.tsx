@@ -492,8 +492,8 @@ export default function App() {
 function SyncChip({open}:{open:()=>void}){
   const [sync,setSync]=useState(getSyncState());
   useEffect(()=>subscribeSync(setSync),[]);
-  if(sync.phase==='idle')return null;
+  if(sync.phase==='idle'&&!sync.auto)return null;
   const total=sync.send.total+sync.receive.total,moved=sync.send.count+sync.receive.count;
-  const label=sync.phase==='done'?'SYNCED · TAP TO VIEW':sync.phase==='error'?'SYNC PROBLEM · TAP TO VIEW':sync.phase==='pairing'?'SYNCING · PAIRING…':total?`SYNCING · ${moved}/${total} CHUNKS`:'SYNCING…';
+  const label=sync.phase==='idle'?`AUTO-SYNC · EVERY ${sync.auto}S`:sync.phase==='done'?'SYNCED · TAP TO VIEW':sync.phase==='error'?'SYNC PROBLEM · TAP TO VIEW':sync.phase==='pairing'?'SYNCING · PAIRING…':total?`SYNCING · ${moved}/${total} CHUNKS`:'SYNCING…';
   return <button type="button" className="sync-chip no-print" onClick={open} role="status">{label}</button>;
 }

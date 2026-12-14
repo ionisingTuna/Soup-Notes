@@ -4,11 +4,11 @@ import {syncSound,type SoundBand} from './sound';
 import {clearSoundCheckpoint,saveSoundCheckpoint,noteFingerprint,type SoundCheckpoint} from './sound-checkpoint';
 
 export type SyncPhase='idle'|'pairing'|'syncing'|'done'|'error';
-export type SyncState={phase:SyncPhase;status:string;send:{count:number;total:number};receive:{count:number;total:number};quality?:{verified:number;total:number};pace?:number;band:SoundBand;quietOnly:boolean;result?:string};
+export type SyncState={phase:SyncPhase;status:string;send:{count:number;total:number};receive:{count:number;total:number};quality?:{verified:number;total:number};pace?:number;band:SoundBand;quietOnly:boolean;result?:string;auto:number};
 export const soundBands:SoundBand[]=['high','mid','audible'];
-export const bandName=(band:SoundBand)=>band==='high'?'Quiet high':band==='mid'?'Quiet mid':'Audible';
+export const bandName=(band:SoundBand)=>band==='high'?'High (17–19 kHz)':band==='mid'?'Mid (14–17 kHz)':'Audible';
 const bandKey='soup-notes:sound-band';
-const initial:SyncState={phase:'idle',status:'',send:{count:0,total:0},receive:{count:0,total:0},band:'high',quietOnly:false};
+const initial:SyncState={phase:'idle',status:'',send:{count:0,total:0},receive:{count:0,total:0},band:'high',quietOnly:false,auto:0};
 let state:SyncState=initial;
 type Listener=(s:SyncState)=>void;
 const listeners=new Set<Listener>();
@@ -34,7 +34,7 @@ export function startSoundSync(startIndex?:number,quietOnly=false,resume?:SoundC
  if(!resume)clearSoundCheckpoint();
  let stored:string|null=null;try{stored=localStorage.getItem(bandKey);}catch{/* default */}
  const index=startIndex??Math.max(0,soundBands.indexOf(stored==='mid'||stored==='audible'?stored:'high'));
- const band=quietOnly&&soundBands[index]==='audible'?'mid':soundBands[index];
+ const band=quietOnly?'high':soundBands[index];
  void holdScreen();
  lastChunk.send=undefined;lastChunk.receive=undefined;
  set({phase:'pairing',status:`Opening microphone… ${bandName(band)} tones.`,send:{count:0,total:0},receive:{count:0,total:0},quality:undefined,pace:undefined,band,quietOnly,result:undefined});
@@ -42,8 +42,8 @@ export function startSoundSync(startIndex?:number,quietOnly=false,resume?:SoundC
   op=null;
   const moved=state.send.count+state.receive.count;
   const next=soundBands[index+1];
-  if(!moved&&next&&!(quietOnly&&next==='audible')){set({status:`${bandName(band)} tones got no reply. Trying ${bandName(next)}…`});stepTimer=setTimeout(()=>{if(!op)startSoundSync(index+1,quietOnly,resume);},1000);return;}
-  releaseScreen();set({phase:'error',status:quietOnly&&!moved?'Quiet tones could not get through. Try normal Sync (which can go audible) or another mode.':message});
+  if(!moved&&!quietOnly&&next){set({status:`${bandName(band)} tones got no reply. Trying ${bandName(next)}…`});stepTimer=setTimeout(()=>{if(!op)startSoundSync(index+1,quietOnly,resume);},1000);return;}
+  releaseScreen();set({phase:'error',status:quietOnly&&!moved?'High tones could not get through on this pair. This is the quietest band the app has; try normal Sync or another mode.':message});
  };
  try{
   op=syncSound(note,text=>set({status:text}),(dir,n,total)=>set({phase:'syncing',[dir]:{count:n,total}}),text=>{
@@ -57,3 +57,16 @@ export function startSoundSync(startIndex?:number,quietOnly=false,resume?:SoundC
 }
 export function stopSoundSync(message='Sound canceled. No changes made.'){clearTimeout(stepTimer);op?.stop();op=null;releaseScreen();set({phase:'idle',status:message});}
 export function dismissSyncResult(){if(state.phase==='done'||state.phase==='error')set({phase:'idle',status:state.status});}
+
+let autoTimer:ReturnType<typeof setInterval>|undefined;
+export function startAutoSync(seconds:number){
+ stopAutoSync();
+ const every=Math.max(10,Math.floor(seconds)||10);
+ set({auto:every,status:`Auto-sync every ${every} seconds with quiet tones while the app stays open.`});
+ autoTimer=setInterval(()=>{if(op)return;startSoundSync(undefined,true);},every*1000);
+ startSoundSync(undefined,true);
+}
+export function stopAutoSync(statusText?:string){
+ if(autoTimer)clearInterval(autoTimer);autoTimer=undefined;
+ if(state.auto)set({auto:0,...(statusText?{status:statusText}:{})});
+}

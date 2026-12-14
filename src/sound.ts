@@ -133,7 +133,12 @@ export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'s
       if(!encoded?.length)return reject(new Error('Could not encode tone'));
       // Reset the decoder between turns so our own tone tail never enters its state.
       if(rx>=0){g.free(rx);rx=-1;}
-      const pcm=new Float32Array(new Uint8Array(encoded).buffer), buffer=context.createBuffer(1,pcm.length,context.sampleRate);
+      const pcm=new Float32Array(new Uint8Array(encoded).buffer);
+      // Raised-cosine ramps at the edges: abrupt amplitude steps make audible
+      // clicks even when the tones themselves are ultrasonic.
+      const ramp=Math.min(Math.floor(context.sampleRate*0.02),pcm.length>>2);
+      for(let i=0;i<ramp;i++){const t=.5-.5*Math.cos(Math.PI*i/ramp);pcm[i]*=t;pcm[pcm.length-1-i]*=t;}
+      const buffer=context.createBuffer(1,pcm.length,context.sampleRate);
       buffer.copyToChannel(pcm,0);const source=context.createBufferSource();playback=source;source.buffer=buffer;source.connect(context.destination);
       source.onended=()=>{source.disconnect();playback=undefined;availableAt=performance.now();if(!closed){rx=g.init(rp);if(rx<0){reject(new Error('Could not resume microphone'));return;}}resolve();};source.start();
     })},Math.random,{resume,quiet,slow,wireNote,wireVersion:pairingOnly?7:6});

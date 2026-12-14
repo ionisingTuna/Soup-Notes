@@ -5,7 +5,7 @@ import QRCode from 'qrcode';
 import { testPing } from './sound';
 import { testBands } from './sound-test';
 import {clearSoundCheckpoint,loadSoundCheckpoint,resumeLifetime} from './sound-checkpoint';
-import {subscribeSync,getSyncState,startSoundSync,stopSoundSync,dismissSyncResult} from './sync-session';
+import {subscribeSync,getSyncState,startSoundSync,stopSoundSync,dismissSyncResult,startAutoSync,stopAutoSync} from './sync-session';
 import { pairedChunkBytes as chunkBytes } from './sound-protocol';
 
 
@@ -31,6 +31,7 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
   const [qr,setQr]=useState<{note:string;url:string}|null>(null);
   const [diag,setDiag]=useState('');
   const [paste,setPaste]=useState('');
+  const [autoSecs,setAutoSecs]=useState(30);
   const bytes=new TextEncoder().encode(note).length;
   const seconds=Math.ceil(bytes/chunkBytes)*9;
   const estimate=seconds<60?`about ${seconds} sec`:`about ${Math.ceil(seconds/60)} min`;
@@ -50,8 +51,10 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     <label>PASTE FROM ANOTHER DEVICE<textarea aria-label="Paste transferred note" value={paste} onChange={e=>setPaste(e.target.value)} maxLength={120000} spellCheck={false} autoComplete="off"/></label><button className="secondary" disabled={!paste.trim()} onClick={()=>preview(paste)}>PREVIEW PASTED NOTE</button></details>;
   return <section className="transfer no-print" aria-labelledby="transfer"><h2 id="transfer">SYNC</h2>
     {mode==='sound'?<>
-    <p className="meta">Press Sync on both devices and keep them close. New lines are added, duplicates skipped, nothing deleted. The app picks the tones itself. Sync keeps running while you use Notes or Ask; it pauses if you switch apps or lock the screen. Quiet Background uses only quiet tones and keeps trying until it finishes or you cancel.</p>
-    <div className="row wrap"><button className="sync-big" disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>both()}>{active?'SYNCING…':'SYNC'}</button>{saved&&!active&&<><button onClick={()=>{const checkpoint=loadSoundCheckpoint();if(checkpoint?.quiet)startSoundSync(undefined,false,checkpoint);else if(checkpoint){discard();setStatus('That audible-only attempt ended. Start a new Sync on both devices.');}else{discard();setStatus('Saved progress expired. Start a new sync.');}}}>RESUME SYNC</button><button className="secondary" onClick={()=>{discard();setStatus('Saved sync discarded. No changes made.');}}>DISCARD PROGRESS</button></>}{active&&<button className="secondary" onClick={stop}>CANCEL</button>}{!active&&<button className="secondary" disabled={!navigator.mediaDevices?.getUserMedia} onClick={()=>both(undefined,true)}>QUIET BACKGROUND SYNC</button>}</div>
+    <p className="meta">Press Sync on both devices and keep them close. New lines are added, duplicates skipped, nothing deleted. The app picks the tones itself. Sync keeps running while you use Notes or Ask; it pauses if you switch apps or lock the screen. Background Sync uses only the highest tones (17–19 kHz). Some people and some pets can still hear these; they are the quietest the app has.</p>
+    <div className="row wrap"><button className="sync-big" disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>both()}>{active?'SYNCING…':'SYNC'}</button>{saved&&!active&&<><button onClick={()=>{const checkpoint=loadSoundCheckpoint();if(checkpoint?.quiet)startSoundSync(undefined,false,checkpoint);else if(checkpoint){discard();setStatus('That audible-only attempt ended. Start a new Sync on both devices.');}else{discard();setStatus('Saved progress expired. Start a new sync.');}}}>RESUME SYNC</button><button className="secondary" onClick={()=>{discard();setStatus('Saved sync discarded. No changes made.');}}>DISCARD PROGRESS</button></>}{active&&<button className="secondary" onClick={stop}>CANCEL</button>}{!active&&<button className="secondary" disabled={!navigator.mediaDevices?.getUserMedia} onClick={()=>both(undefined,true)}>BACKGROUND SYNC</button>}</div>
+    {!active&&<div className="row wrap small">{sync.auto?<button className="secondary" onClick={()=>{stopAutoSync();stopSoundSync('Auto-sync stopped.');}}>STOP AUTO-SYNC · EVERY {sync.auto}S</button>:<><input type="number" min={10} max={3600} value={autoSecs} onChange={e=>setAutoSecs(Math.max(10,Number(e.target.value)||10))} aria-label="Auto-sync interval in seconds" style={{width:90}}/><button className="secondary" disabled={!navigator.mediaDevices?.getUserMedia} onClick={()=>startAutoSync(autoSecs)}>START AUTO-SYNC</button></>}</div>}
+    {!active&&<p className="meta">Auto-sync uses high tones only, while the app is open. When both notes already match, a cycle ends in a few seconds. It skips a cycle if a sync is already running.</p>}
     {active&&<section aria-label="Overall sync progress" className="sync-live">
       <p className="meta">Connection: {quality?`${Math.round(100*quality.verified/quality.total)}% · ${quality.verified} of ${quality.total} incoming chunks received on first pass`:'measuring incoming chunks…'}</p>
       <progress aria-label="Sync progress" max={Math.max(1,total)} value={totalsKnown?(total?done:1):undefined}/>
@@ -64,7 +67,7 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     {modesRow}
     <details><summary>Sound options</summary>
       <p className="meta">Interrupted sync keeps verified chunks on this device for 30 minutes. Reopen and tap Resume Sync. If the other device stopped too, tap Resume there as well. Incomplete transfers never change your note.</p>
-      <p>Note data starts with high quiet tones and steps down to mid, then audible, on its own until the other device hears it. The band that worked is remembered. Tones start soft and get louder only if a retry is needed. Sound is unencrypted.</p>
+      <p>Note data starts with high tones (17–19 kHz) and steps down to mid (14–17 kHz), then audible, on its own until the other device hears it. The high and mid bands are quiet, not silent: many people can faintly hear them. The band that worked is remembered. Tones start soft and get louder only if a retry is needed. Sound is unencrypted.</p>
       <button className="secondary" disabled={active} onClick={()=>void testPing(true).then(()=>setStatus('Played a one-second high tone. Use Sync to test decoding on both devices.')).catch(()=>setStatus('Could not play the test tone.'))}>PLAY TEST PING</button>
       <button className="secondary" disabled={active} onClick={()=>{setDiag('');void testBands(setDiag).then(setDiag).catch(()=>setDiag('Connection test needs microphone permission. Nothing was measured.'));}}>TEST CONNECTION</button>
       {diag&&<><pre className="meta" style={{whiteSpace:'pre-wrap'}}>{diag}</pre>{diag.includes('kHz:')&&<button className="secondary" onClick={()=>void navigator.clipboard?.writeText(diag).then(()=>setStatus('Test report copied. Paste it anywhere.')).catch(()=>setStatus('Could not copy. Select the report text and copy it by hand.'))}>COPY REPORT</button>}</>}
