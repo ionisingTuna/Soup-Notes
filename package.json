@@ -8,8 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "prebuild": "node scripts/runtime.mjs",
-    "predev": "node scripts/runtime.mjs",
+    "prebuild": "node scripts/runtime.mjs && node scripts/ggwave-csp.mjs",
+    "predev": "node scripts/runtime.mjs && node scripts/ggwave-csp.mjs",
     "test": "node tests/smoke.mjs",
     "test:sound": "node --experimental-strip-types tests/sound.mjs",
     "postbuild": "node scripts/check-dist.mjs"

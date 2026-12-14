@@ -73,12 +73,26 @@ try {
   await button('DISMISS ANSWER LOG',cold).click();
   await button('SAVE ANSWER TO NOTE',cold).click();assert.match((await lines(cold)).at(-1),/\[\d{4}-\d{2}-\d{2}\] in the red folder/);await button('UNDO',cold).click();
   await button(`Actions for: ${c}`,cold).click();await button('ASK ABOUT THIS LINE',cold).click();assert.match(await ask('When does the workshop start?',cold),/couldn't find enough evidence/);await button('ASK WHOLE NOTE',cold).click();
+  await field('New line',cold).fill('mila birthday 23 december');await field('New line',cold).press('Enter');
+  for(const q of ['when is milas birthday',"when is mila's birthday",'milas birthday','mila birthday?','birthday mila']) {
+    assert.match(await ask(q,cold),/23 december/i);
+    await cold.getByRole('button',{name:/Jump to source: mila birthday 23 december/}).waitFor();
+  }
+  assert.match(await ask('when is rex birthday',cold),/couldn't find enough evidence/);
+  await button('UNDO',cold).click();
+  const longNote=Array.from({length:179},(_,i)=>`Synthetic inventory bin ${i} contains a spare marker.`).concat('The library card is in the red folder.').join('\n');
+  await cold.locator('input[accept="text/plain,.txt"]').setInputFiles({name:'large.txt',mimeType:'text/plain',buffer:Buffer.from(longNote)});
+  await button('REPLACE NOTE',cold).click();
+  const started=Date.now();
+  assert.match(await ask('Where is the library card?',cold),/red folder/);
+  console.log(`180-line offline scan: ${Date.now()-started} ms`);
+  await button('UNDO',cold).click();
   const downloading=cold.waitForEvent('download');await button('DOWNLOAD .TXT',cold).click();
   assert.equal(await readFile(await (await downloading).path(),'utf8'),[a,b,c].join('\n'));
   await field('New line',cold).fill('Added entirely offline.');await field('New line',cold).press('Enter');await cold.reload();assert.equal((await lines(cold)).at(-1),'Added entirely offline.');
   assert.ok(requests.slice(requestCutoff).every(r=>r.url.startsWith(new URL(url).origin) || r.url.startsWith('blob:')));
   assert.ok(requests.every(r=>r.url.startsWith(new URL(url).origin) || r.url.startsWith('blob:')), 'unexpected cross-origin request');
-  assert.ok(requests.every(r=>r.method==='GET' && r.body===null && !decodeURIComponent(r.url).includes('Email Sam')));
+  assert.ok(requests.every(r=>r.method==='GET' && r.body===null && !['Email Sam','mila birthday','Where is the library card','red folder','Synthetic inventory'].some(text=>decodeURIComponent(r.url).includes(text))));
   const desktop=await browser.newContext({viewport:{width:1200,height:970},permissions:['clipboard-read','clipboard-write']});
   const wide=await desktop.newPage();await wide.goto(url);
   const fakeData={lines:[{id:'stale',text:'An older fact',uses:0,touched:'2024-01-01T00:00:00Z'},{id:'new',text:'A fresher fact',uses:0}],history:[],updated:'2024-01-01T00:00:00Z'};

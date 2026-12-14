@@ -1,15 +1,17 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
   base: './',
+  resolve: { alias: { ggwave: fileURLToPath(new URL("./node_modules/ggwave/ggwave-noeval.js", import.meta.url)) } },
   worker: { format: "es" },
   plugins: [
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      injectRegister: 'inline',
+      injectRegister: 'script',
       manifest: {
         name: 'Soup Notes',
         short_name: 'Soup Notes',

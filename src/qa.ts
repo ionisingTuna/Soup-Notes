@@ -1,6 +1,7 @@
+import { birthdayAnswer, hasCalendarDate } from './birthdays';
 import { files, models, modelUrl, type Model } from './model-assets.mjs';
 import { AiError, storageFailure } from './ai-errors';
-export type AiStatus = { kind:'idle' } | {kind:'loading';loaded:number;total:number} | {kind:'ready'} | {kind:'error';message:string};
+export type AiStatus = { kind:'idle' } | {kind:'loading';loaded:number;total:number} | {kind:'scanning';checked:number;total:number} | {kind:'ready'} | {kind:'error';message:string};
 export type Source = { id:string; text:string };
 export type AnswerResult = { kind:'ok'; answer:string; sources:Source[] } | {kind:'conflict'; sources:Source[]} | {kind:'low'} | {kind:'empty'};
 export type AiRequest = {mode:'setup'|'ask'|'suggest'; question:string; lines:Source[]};
@@ -109,8 +110,15 @@ function frame(line:string, value:string) {
   return line.replace(/^\[[\d-]+\]\s*/, '').replace(value,' @ ').toLocaleLowerCase().replace(/[^@\p{L}\p{N}]+/gu,' ').trim();
 }
 let previous: {signature:string; vectors:Float32Array[]} | undefined;
-async function questionAnswer(question:string, lines:Source[]):Promise<AnswerResult> {
+async function questionAnswer(question:string, lines:Source[], progress?:(status:AiStatus)=>void):Promise<AnswerResult> {
   if (!lines.length) return {kind:'empty'};
+  const birthdays=birthdayAnswer(question,lines);
+  if(birthdays?.length){
+    const first=birthdays[0];
+    const conflict=birthdays.find(hit=>normalized(hit.answer)!==normalized(first.answer));
+    return conflict ? {kind:'conflict',sources:[first.source,conflict.source]} : {kind:'ok',answer:first.answer,sources:[first.source]};
+  }
+  if(birthdays) return {kind:'low'};
   const signature = JSON.stringify(lines);
   if (previous?.signature !== signature) {
     const vectors:Float32Array[] = [];
@@ -124,19 +132,23 @@ async function questionAnswer(question:string, lines:Source[]):Promise<AnswerRes
     previous={signature,vectors};
   }
   const {data} = await embedder(question,{pooling:'mean',normalize:true});
-  const candidates=lines.map((source,i)=>({source,sim:previous!.vectors[i].reduce((sum,n,j)=>sum+n*Number(data[j]),0)})).sort((a,b)=>b.sim-a.sim).slice(0,5);
+  const candidates=lines.map((source,i)=>({source,sim:previous!.vectors[i].reduce((sum,n,j)=>sum+n*Number(data[j]),0)})).sort((a,b)=>b.sim-a.sim)
   const hits:{source:Source;answer:string;score:number}[]=[];
-  for (const {source,sim} of candidates) {
-    if(sim<0.35) continue;
+  for(let offset=0;offset<candidates.length;offset+=8){
+    const batch=candidates.slice(offset,offset+8);
+    const results=[]; for(const {source} of batch) results.push(await qa(question,clean(source.text)));
+    for(const [index,{source,sim}] of batch.entries()){
     const context=clean(source.text);
-    const r=await qa(question,context);
+    const r=results[index];
     const answer=exactSpan(context,r.answer);
     const cleanQuestion = question.toLowerCase();
     const wantsAddress = /\b(address|street address|postal code|zip code)\b/.test(cleanQuestion);
     const addressGiven = /\b(address|postcode|postal code|zip|street|road|avenue|straße|strasse|platz|lane)\b/i.test(context);
     const wantsTime = /^\s*(when|what time|what day)\b/.test(cleanQuestion);
-    const timeGiven = /\b(?:\d{1,2}[:.]\d{2}|\d{1,2}\s*[ap]m|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|today|tomorrow|next|noon|midnight)\b/i.test(answer);
-    if (r.score>=0.11 && answer && normalized(answer) && (!wantsAddress || addressGiven) && (!wantsTime || timeGiven)) hits.push({source,answer,score:sim*r.score});
+    const timeGiven = hasCalendarDate(answer) || /\b(?:\d{1,2}[:.]\d{2}|\d{1,2}\s*[ap]m|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|today|tomorrow|next|noon|midnight)\b/i.test(answer);
+    if (sim>=0.35 && r.score>=0.11 && answer && normalized(answer) && (!wantsAddress || addressGiven) && (!wantsTime || timeGiven)) hits.push({source,answer,score:sim*r.score});
+  }
+    if(progress)progress({kind:'scanning',checked:Math.min(offset+batch.length,lines.length),total:lines.length});
   }
   hits.sort((a,b)=>b.score-a.score);
   const best=hits[0];
@@ -175,7 +187,7 @@ async function suggest(lines:Source[]):Promise<AiResult> {
 }
 export async function runLocal(request: AiRequest,onStatus:(status:AiStatus)=>void):Promise<AiResult> {
   try {await ensureModels(request.mode==='setup',onStatus);} catch(error){if(error instanceof AiError)throw error;throw new AiError({code:'runtime'});}
-  if(request.mode==='ask') return questionAnswer(request.question,request.lines);
+  if(request.mode==='ask') return questionAnswer(request.question,request.lines,onStatus);
   if(request.mode==='suggest') return suggest(request.lines);
   return null;
 }
