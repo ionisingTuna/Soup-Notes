@@ -89,7 +89,7 @@ export async function testPing(quiet=false){
 
 import { pairSound } from './sound-pair';
 export type SoundBand='high'|'mid'|'audible';
-export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'send'|'receive',n:number,total:number)=>void, done:(s:string)=>void, fail:(s:string)=>void, slow=false, band:SoundBand='high', resume?:SoundCheckpoint, checkpoint?:(value:SoundCheckpoint)=>void,quality?:(verified:number,total:number)=>void, pairingOnly=false) {
+export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'send'|'receive',n:number,total:number)=>void, done:(s:string)=>void, fail:(s:string)=>void, slow=false, band:SoundBand='high', resume?:SoundCheckpoint, checkpoint?:(value:SoundCheckpoint)=>void,quality?:(verified:number,total:number)=>void, pairingOnly=false, soft=false) {
   const quiet=band!=='audible';
   // Clock the modem's sample stream faster in the high band, moving its tones up.
   // Both peers use the same rate; the browser resamples to physical hardware.
@@ -129,7 +129,7 @@ export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'s
     const wireNote=await packSoundNote(note);if(closed)return;
     pair=pairSound(note,id,{status,progress,checkpoint,quality,readyToPlay:listenBeforeTalk,done:text=>{stop();void unpackSoundNote(text).then(done,()=>fail('Could not read the compressed note. No changes made.'));},fail:text=>{stop();fail(text);},play:(text,fast,audible,turbo,level=12)=>new Promise<void>((resolve,reject)=>{
       if(closed)return resolve();
-      const encoded=g.encode(tx,text,quiet&&!audible&&text.startsWith('SN2')?(turbo?g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_FASTEST:fast?g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_FAST:g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_NORMAL):slow?g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL:g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_FAST,level);
+      const encoded=g.encode(tx,text,quiet&&!audible&&text.startsWith('SN2')?(soft?g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_NORMAL:turbo?g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_FASTEST:fast?g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_FAST:g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_NORMAL):slow?g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL:g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_FAST,level);
       if(!encoded?.length)return reject(new Error('Could not encode tone'));
       // Reset the decoder between turns so our own tone tail never enters its state.
       if(rx>=0){g.free(rx);rx=-1;}

@@ -50,7 +50,7 @@ export function startSoundSync(startIndex?:number,quietOnly=false,resume?:SoundC
    op=null;releaseScreen();clearSoundCheckpoint();try{localStorage.setItem(bandKey,band);}catch{/* optional */}
    const msg=text?completer(text):'Both transfers finished. No incoming lines.';
    set({phase:'done',status:msg,result:msg});try{navigator.vibrate?.([60,40,60]);}catch{/* optional */}
-  },fail,false,band,resume,cp=>{saveSoundCheckpoint(cp);},(verified,total)=>set({quality:{verified,total}}));
+  },fail,false,band,resume,cp=>{saveSoundCheckpoint(cp);},(verified,total)=>set({quality:{verified,total}}),undefined,quietOnly);
   void op.ready.catch(()=>{if(op)fail('Could not open sound sync. Check microphone permission.');});
  }catch{fail('This sound mode is unavailable in this browser.');}
  return true;
