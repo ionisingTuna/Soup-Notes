@@ -25,6 +25,7 @@ async function gather(pc:RTCPeerConnection){
 }
 export default function LanSync({note,complete,undo}:{note:string;complete:(note:string)=>string;undo:()=>boolean}){
  const peer=useRef<RTCPeerConnection|null>(null),cam=useRef<MediaStream|null>(null),video=useRef<HTMLVideoElement>(null),scan=useRef<number|undefined>(undefined),timer=useRef<number|undefined>(undefined);
+ const [handling,setHandling]=useState(false);
  const [mode,setMode]=useState<'idle'|'offer'|'answer'|'linked'>('idle'),[input,setInput]=useState(''),[code,setCode]=useState(''),[qr,setQr]=useState(''),[status,setStatus]=useState(''),[scanning,setScanning]=useState(false),[scanInfo,setScanInfo]=useState(''),[progress,setProgress]=useState({n:0,total:0});
  function endScan(){clearInterval(scan.current);cam.current?.getTracks().forEach(t=>t.stop());cam.current=null;if(video.current)video.current.srcObject=null;setScanning(false);}
  function clear(){clearTimeout(timer.current);peer.current?.close();peer.current=null;endScan();}
@@ -45,7 +46,7 @@ export default function LanSync({note,complete,undo}:{note:string;complete:(note
     if(piece){if(!peerId)peerId=piece[1];const part=parts.add(found!.replace(/^SL1D/,'SQ1D'),peerId);
      if(!part?.text){setScanInfo(`${frame} frames · ${method} · Pairing QR ${parts.count}/${parts.total||'?'} parts`);return;}found=part.text;
     }
-    if(found?.startsWith(prefix)||found?.startsWith(zipped)){setInput(found);endScan();setScanInfo(`${frame} frames · ${method} · Wi-Fi QR read`);setStatus('Code scanned. Continue below.');}
+    if(found?.startsWith(prefix)||found?.startsWith(zipped)){setInput(found);endScan();setScanInfo(`${frame} frames · ${method} · Wi-Fi QR read`);setStatus('Code scanned. Continuing automatically…');}
     else if(found||frame%3===1)setScanInfo(`${frame} frames · ${method} · ${found?'QR read, but not a Soup Notes Wi-Fi code':'no readable QR yet'}`);
    }catch{setScanInfo('Camera is open but frames could not be read. Paste the code instead.');}finally{busy=false;}},210);
   }catch{endScan();setScanInfo('');setStatus('Camera unavailable. Paste the pairing code instead.');}
@@ -69,11 +70,21 @@ export default function LanSync({note,complete,undo}:{note:string;complete:(note
  }
  function create(){clear();setCode('');setProgress({n:0,total:0});const pc=new RTCPeerConnection({iceServers:[]});peer.current=pc;timer.current=window.setTimeout(()=>{if(peer.current!==pc)return;clear();setMode('idle');setCode('');setStatus('Could not connect directly. Ensure both devices are on the same network and it permits device-to-device traffic.');},180000);return pc;}
  async function offer(){try{setInput('');setMode('offer');setStatus('Preparing a direct pairing code…');const pc=create();connect(pc.createDataChannel('soup-notes'),pc);await pc.setLocalDescription(await pc.createOffer());await gather(pc);if(peer.current===pc&&pc.localDescription){setCode(await encode(pc.localDescription.toJSON()));setStatus('Send this code to the other device, then paste or scan its reply.');}}catch{clear();setMode('idle');setStatus('This browser could not start a direct connection.');}}
- async function answer(){try{const offer=await decode(input,'offer'),pc=create();pc.ondatachannel=e=>connect(e.channel,pc);await pc.setRemoteDescription(offer);await pc.setLocalDescription(await pc.createAnswer());await gather(pc);if(peer.current===pc&&pc.localDescription){setCode(await encode(pc.localDescription.toJSON()));setStatus('Return this reply code to the device that created the offer.');}}catch{clear();setStatus('Could not read that offer. Ask the other device to create a fresh one.');}}
- async function applyReply(){try{const pc=peer.current;if(!pc)throw new Error('No offer');await pc.setRemoteDescription(await decode(input,'answer'));setStatus('Connecting over the local network…');}catch{setStatus('Could not read that reply. Check that it belongs to this offer.');}}
+ async function answer(raw:string){try{const offer=await decode(raw,'offer'),pc=create();pc.ondatachannel=e=>connect(e.channel,pc);await pc.setRemoteDescription(offer);await pc.setLocalDescription(await pc.createAnswer());await gather(pc);if(peer.current===pc&&pc.localDescription){setCode(await encode(pc.localDescription.toJSON()));setStatus('Return this reply code to the device that created the offer.');}}catch{clear();setStatus('Could not read that offer. Ask the other device to create a fresh one.');}}
+ async function applyReply(raw:string){try{const pc=peer.current;if(!pc)throw new Error('No offer');await pc.setRemoteDescription(await decode(raw,'answer'));setStatus('Connecting over the local network…');}catch{setStatus('Could not read that reply. Check that it belongs to this offer.');}}
+ useEffect(()=>{
+  if(handling||!input.trim()||mode==='idle'||mode==='linked'||(mode==='offer'&&!code)||(mode==='answer'&&code))return;
+  const token=window.setTimeout(()=>{
+   setHandling(true);
+   void (mode==='offer'?applyReply(input):answer(input)).finally(()=>{setInput('');setHandling(false);});
+  },250);
+  return()=>clearTimeout(token);
+ // Pairing is only armed after an explicit Create or Join tap.
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[mode,input,code,handling]);
  return <section className="camera-sync" aria-label="Local Wi-Fi Sync"><p>Connect both devices to the same Wi-Fi or hotspot. Exchange two pairing codes by QR or copy/paste. Notes travel directly between the devices; Soup Notes uses no signalling server or relay. Network isolation or browser restrictions can block the link. Only exchange codes with your intended device.</p>
  {mode==='idle'&&<div className="row wrap"><button onClick={()=>void offer()} disabled={typeof RTCPeerConnection==='undefined'}>CREATE OFFER</button><button className="secondary" onClick={()=>{setMode('answer');setInput('');setStatus('Scan or paste the offer from the other device.');}}>JOIN WITH OFFER</button></div>}
- {(mode==='offer'||mode==='answer')&&<><label>{mode==='offer'?'REPLY CODE':'OFFER CODE'}<textarea value={input} onChange={e=>setInput(e.target.value)} maxLength={32000}/></label><div className="row wrap"><button disabled={!input.trim()||(mode==='offer'&&!code)} onClick={()=>void (mode==='offer'?applyReply():answer())}>{mode==='offer'?'CONNECT WITH REPLY':'MAKE REPLY'}</button><button className="secondary" disabled={!navigator.mediaDevices?.getUserMedia} onClick={()=>void scanCode()}>SCAN CODE</button></div></>}
+ {(mode==='offer'&&code||mode==='answer'&&!code)&&<><label>{mode==='offer'?'REPLY CODE':'OFFER CODE'}<textarea value={input} onChange={e=>setInput(e.target.value)} maxLength={32000}/></label><p className="meta">Scan or paste the code. Once received, pairing continues automatically.</p><div className="row wrap"><button className="secondary" disabled={!navigator.mediaDevices?.getUserMedia} onClick={()=>void scanCode()}>SCAN CODE</button></div></>}
  {scanInfo&&<p className="meta">{scanInfo}</p>}<video className="local-preview" ref={video} hidden={!scanning} playsInline muted autoPlay/>{scanning&&<button className="secondary" onClick={endScan}>STOP SCANNING</button>}
  {code&&<><label>YOUR PAIRING CODE<textarea value={code} readOnly onFocus={e=>e.target.select()}/></label><button className="secondary" onClick={()=>void navigator.clipboard?.writeText(code).then(()=>setStatus('Pairing code copied.'),()=>setStatus('Select and copy the code above.'))}>COPY CODE</button>{qr?<figure><img src={qr} alt="Local connection pairing QR"/>{code.length>300&&<figcaption>Keep the camera pointed here while the QR cycles through its parts.</figcaption>}</figure>:<p className="meta">If no QR appears, use the text code above.</p>}</>}
  {mode==='linked'&&progress.total>0&&<><progress aria-label="Incoming Wi-Fi transfer" max={progress.total} value={progress.n}/><p className="meta">Received {progress.n}/{progress.total} bytes.</p></>}
