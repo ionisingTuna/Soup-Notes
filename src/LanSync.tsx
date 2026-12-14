@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import QRCode from 'qrcode';
+import {visualFrames,VisualReceive,visualId} from './visual-protocol';
 const prefix='SOUPLAN1:', zipped='SOUPLAN2:';
 const limit=360_000, step=8192;
 async function encode(x:RTCSessionDescriptionInit){
@@ -28,11 +29,22 @@ export default function LanSync({note,complete,undo}:{note:string;complete:(note
  function endScan(){clearInterval(scan.current);cam.current?.getTracks().forEach(t=>t.stop());cam.current=null;if(video.current)video.current.srcObject=null;setScanning(false);}
  function clear(){clearTimeout(timer.current);peer.current?.close();peer.current=null;endScan();}
  useEffect(()=>()=>{clearTimeout(timer.current);clearInterval(scan.current);cam.current?.getTracks().forEach(t=>t.stop());peer.current?.close();peer.current=null;},[]);
- useEffect(()=>{let alive=true;setQr('');if(code)void QRCode.toDataURL(code,{width:680,margin:4,errorCorrectionLevel:'L'}).then(v=>{if(alive)setQr(v);}).catch(()=>{});return()=>{alive=false;};},[code]);
+ useEffect(()=>{
+  let alive=true, pos=0, busy=false;setQr('');if(!code)return;
+  const frames=code.length>300?visualFrames(code,visualId()).frames.map(frame=>frame.replace(/^SQ1D/,'SL1D')):[code];
+  const show=()=>{if(busy)return;busy=true;void QRCode.toDataURL(frames[pos++%frames.length],{width:680,margin:4,errorCorrectionLevel:'M'}).then(v=>{if(alive)setQr(v);}).catch(()=>{}).finally(()=>{busy=false;});};
+  show();const timer=frames.length>1?setInterval(show,620):undefined;
+  return()=>{alive=false;clearInterval(timer);};
+ },[code]);
  async function scanCode(){
   try{endScan();setScanInfo('Opening camera…');const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});if(!video.current){stream.getTracks().forEach(t=>t.stop());return;}
-   cam.current=stream;video.current.srcObject=stream;setScanning(true);await video.current.play();const {qrScanner}=await import('./qr-scan');if(cam.current!==stream)return;const decodeFrame=qrScanner();let busy=false;
-   scan.current=window.setInterval(async()=>{const v=video.current;if(busy||cam.current!==stream||!v?.videoWidth)return;busy=true;try{const {frame,method,found}=await decodeFrame(v);if(cam.current!==stream)return;
+   cam.current=stream;video.current.srcObject=stream;setScanning(true);await video.current.play();const {qrScanner}=await import('./qr-scan');if(cam.current!==stream)return;const decodeFrame=qrScanner();let busy=false,peerId='';const parts=new VisualReceive();
+   scan.current=window.setInterval(async()=>{const v=video.current;if(busy||cam.current!==stream||!v?.videoWidth)return;busy=true;try{const {frame,method,found:detected}=await decodeFrame(v);if(cam.current!==stream)return;
+    let found=detected;
+    const piece=/^SL1D\|([a-f0-9]{16})\|/.exec(found??'');
+    if(piece){if(!peerId)peerId=piece[1];const part=parts.add(found!.replace(/^SL1D/,'SQ1D'),peerId);
+     if(!part?.text){setScanInfo(`${frame} frames · ${method} · Pairing QR ${parts.count}/${parts.total||'?'} parts`);return;}found=part.text;
+    }
     if(found?.startsWith(prefix)||found?.startsWith(zipped)){setInput(found);endScan();setScanInfo(`${frame} frames · ${method} · Wi-Fi QR read`);setStatus('Code scanned. Continue below.');}
     else if(found||frame%3===1)setScanInfo(`${frame} frames · ${method} · ${found?'QR read, but not a Soup Notes Wi-Fi code':'no readable QR yet'}`);
    }catch{setScanInfo('Camera is open but frames could not be read. Paste the code instead.');}finally{busy=false;}},210);
@@ -63,7 +75,7 @@ export default function LanSync({note,complete,undo}:{note:string;complete:(note
  {mode==='idle'&&<div className="row wrap"><button onClick={()=>void offer()} disabled={typeof RTCPeerConnection==='undefined'}>CREATE OFFER</button><button className="secondary" onClick={()=>{setMode('answer');setInput('');setStatus('Scan or paste the offer from the other device.');}}>JOIN WITH OFFER</button></div>}
  {(mode==='offer'||mode==='answer')&&<><label>{mode==='offer'?'REPLY CODE':'OFFER CODE'}<textarea value={input} onChange={e=>setInput(e.target.value)} maxLength={32000}/></label><div className="row wrap"><button disabled={!input.trim()||(mode==='offer'&&!code)} onClick={()=>void (mode==='offer'?applyReply():answer())}>{mode==='offer'?'CONNECT WITH REPLY':'MAKE REPLY'}</button><button className="secondary" disabled={!navigator.mediaDevices?.getUserMedia} onClick={()=>void scanCode()}>SCAN CODE</button></div></>}
  {scanInfo&&<p className="meta">{scanInfo}</p>}<video className="local-preview" ref={video} hidden={!scanning} playsInline muted autoPlay/>{scanning&&<button className="secondary" onClick={endScan}>STOP SCANNING</button>}
- {code&&<><label>YOUR PAIRING CODE<textarea value={code} readOnly onFocus={e=>e.target.select()}/></label><button className="secondary" onClick={()=>void navigator.clipboard?.writeText(code).then(()=>setStatus('Pairing code copied.'),()=>setStatus('Select and copy the code above.'))}>COPY CODE</button>{qr?<figure><img src={qr} alt="Local connection pairing QR"/></figure>:<p className="meta">If no QR appears, use the text code above.</p>}</>}
+ {code&&<><label>YOUR PAIRING CODE<textarea value={code} readOnly onFocus={e=>e.target.select()}/></label><button className="secondary" onClick={()=>void navigator.clipboard?.writeText(code).then(()=>setStatus('Pairing code copied.'),()=>setStatus('Select and copy the code above.'))}>COPY CODE</button>{qr?<figure><img src={qr} alt="Local connection pairing QR"/>{code.length>300&&<figcaption>Keep the camera pointed here while the QR cycles through its parts.</figcaption>}</figure>:<p className="meta">If no QR appears, use the text code above.</p>}</>}
  {mode==='linked'&&progress.total>0&&<><progress aria-label="Incoming Wi-Fi transfer" max={progress.total} value={progress.n}/><p className="meta">Received {progress.n}/{progress.total} bytes.</p></>}
  {mode!=='idle'&&<button className="secondary" onClick={()=>{clear();setMode('idle');setCode('');setInput('');setStatus('Connection closed.');}}>CLOSE CONNECTION</button>}
  {status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undo()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}
