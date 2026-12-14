@@ -1,4 +1,4 @@
-import {chunkBytes} from './sound-protocol.ts';
+import {pairedChunkBytes as chunkBytes} from './sound-protocol.ts';
 const enc=new TextEncoder(), prefix='\u001eSOUPZIP:';
 const length=(text:string)=>enc.encode(text).length;
 const asBlob=(bytes:Uint8Array<ArrayBuffer>)=>new Blob([bytes]);

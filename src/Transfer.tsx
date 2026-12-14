@@ -2,7 +2,7 @@ import { useEffect,useRef,useState } from 'react';
 import QRCode from 'qrcode';
 import { testPing,syncSound } from './sound';
 import {clearSoundCheckpoint,loadSoundCheckpoint,noteFingerprint,resumeLifetime,saveSoundCheckpoint,type SoundCheckpoint} from './sound-checkpoint';
-import { chunkBytes } from './sound-protocol';
+import { pairedChunkBytes as chunkBytes } from './sound-protocol';
 
 export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:string;undoSync:()=>boolean;preview:(text:string)=>void;receiveComplete:(text:string)=>string;download:()=>void}) {
   const [saved,setSaved]=useState(loadSoundCheckpoint);
@@ -27,7 +27,7 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
   const [paste,setPaste]=useState('');
   const current=useRef<{stop:()=>void;ready:Promise<void>}|null>(null);
   const bytes=new TextEncoder().encode(note).length;
-  const seconds=Math.ceil(bytes/chunkBytes)*8;
+  const seconds=Math.ceil(bytes/chunkBytes)*9;
   const estimate=seconds<60?`about ${seconds} sec`:`about ${Math.ceil(seconds/60)} min`;
   useEffect(()=>{
     function stopOnHide(){

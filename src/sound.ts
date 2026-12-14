@@ -134,7 +134,7 @@ export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'s
       const pcm=new Float32Array(new Uint8Array(encoded).buffer), buffer=context.createBuffer(1,pcm.length,context.sampleRate);
       buffer.copyToChannel(pcm,0);const source=context.createBufferSource();playback=source;source.buffer=buffer;source.connect(context.destination);
       source.onended=()=>{source.disconnect();playback=undefined;availableAt=performance.now();if(!closed){rx=g.init(rp);if(rx<0){reject(new Error('Could not resume microphone'));return;}}resolve();};source.start();
-    })},Math.random,{resume,quiet,slow,wireNote,wireVersion:5});
+    })},Math.random,{resume,quiet,slow,wireNote,wireVersion:6});
     const capture=new AudioWorkletNode(context,'soup-capture');
     capture.port.onmessage=({data}:MessageEvent<Float32Array>)=>{
       if(closed||rx<0)return;if(nearBand(data))recentEnergy=performance.now();const packet=g.decode(rx,new Uint8Array(data.buffer));

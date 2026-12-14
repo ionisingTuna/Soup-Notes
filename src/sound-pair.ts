@@ -1,11 +1,12 @@
-import { Assembly, makeFrames } from './sound-protocol.ts';
+import { Assembly, makeFrames,chunkBytes,pairedChunkBytes } from './sound-protocol.ts';
 import {noteFingerprint,type SoundCheckpoint} from './sound-checkpoint.ts';
 
 type Hooks = {readyToPlay?:()=>Promise<void>;play:(text:string,fast?:boolean,audible?:boolean,turbo?:boolean)=>Promise<void>;status:(text:string)=>void; progress:(dir:'send'|'receive',n:number,total:number)=>void; done:(text:string)=>void; fail:(msg:string)=>void; checkpoint?:(value:SoundCheckpoint)=>void;quality?:(verified:number,total:number)=>void};
 const hex=(n:number)=>n.toString(16).padStart(4,'0');
-export function pairSound(note:string,id:string,h:Hooks,random=Math.random,options:{resume?:SoundCheckpoint;quiet?:boolean;slow?:boolean;wireNote?:string;wireVersion?:3|4|5}={}) {
+export function pairSound(note:string,id:string,h:Hooks,random=Math.random,options:{resume?:SoundCheckpoint;quiet?:boolean;slow?:boolean;wireNote?:string;wireVersion?:3|4|5|6}={}) {
   const wire=options.wireNote??note, version=options.wireVersion??2;
-  const frames=wire?makeFrames(wire,id):[], outgoing=noteFingerprint(note), wireFingerprint=noteFingerprint(wire), resume=options.resume;
+  const size=version>=6?pairedChunkBytes:chunkBytes;
+  const frames=wire?makeFrames(wire,id,size):[], outgoing=noteFingerprint(note), wireFingerprint=noteFingerprint(wire), resume=options.resume;
   const stageNames=['seek','wait-first','sending-first','wait-reply','sending-reply','wait-feedback','linger','done'] as const;
   let stage:typeof stageNames[number]='seek', peer='', lastAnswer=0, playing=false, stopped=false, isFirst=false, resuming=false, remoteFingerprint='';
   const audibleFlag=0x8000;
@@ -14,7 +15,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
   let turn=0, firstPass=false, cleanIncoming=0;
   let retryTimer:ReturnType<typeof setTimeout>|undefined;
   let timer:ReturnType<typeof setTimeout>|undefined, deadline:ReturnType<typeof setTimeout>|undefined;
-  let received=new Assembly(), incoming='';
+  let received=new Assembly(size), incoming='';
   const receivedFrames=new Map<number,string>(),sent=new Set<number>(resume?.sent);
   function clear(){clearTimeout(timer);clearTimeout(deadline);clearTimeout(retryTimer);}
   function stop(){stopped=true;clear();}
@@ -54,7 +55,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
     turn++;
     const kept=peer===from?[...receivedFrames.values()]:resume?.peer===from?resume.received:[];
     peer=from;remoteFingerprint=fingerprint;isFirst=first;resuming=retry;
-    incoming='';firstPass=false;cleanIncoming=0;received=new Assembly();receivedFrames.clear();
+    incoming='';firstPass=false;cleanIncoming=0;received=new Assembly(size);receivedFrames.clear();
     for(const frame of kept)takeFrame(frame,false);
     h.progress('send',sent.size,frames.length);h.progress('receive',receivedFrames.size,remoteTotal);
     clearTimeout(timer);clearTimeout(retryTimer);checkpoint();h.status('Listening: waiting for the other device…');if(!options.quiet)timeout(45_000);
