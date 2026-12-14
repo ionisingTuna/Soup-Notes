@@ -71,7 +71,7 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false}:P
    const hello=mixed?`SQ1H|${id}`:`SQ2H|${id}|${offer.id}|${offer.expected}|${offer.marker}`;
    let peer='', peerAck=false, incomingText:string|undefined, incomingDigest='', pos=0, tick=0, firstAt=0, seenAt=0, result='', decoding=false;
    const single=qrScanner(),multiple=grid?qrGridScanner():undefined;let reading=false;
-   let width:gridSize=grid?4:1,lastReport=0,reportAt=performance.now();
+   let width:gridSize=grid?4:1,lastReport=0,requested=-1,reportAt=performance.now();
    type gridSize=1|2|4;
    function draw(target:HTMLCanvasElement,raw:string){void QRCode.toCanvas(target,raw,{width:576,margin:4,errorCorrectionLevel:'M'}).catch(()=>fail('Could not show a QR. Use Sound or .txt instead.'));}
    const show=()=>{
@@ -79,10 +79,10 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false}:P
     const ack=incomingText!==undefined&&peer?`SQ1A|${id}|${peer}|${incomingDigest}`:'';
     if(grid&&paired&&performance.now()-reportAt>8500&&width>1){width=width===4?2:1;reportAt=performance.now();setStatus(`Scanning slowly. Showing ${width} ${width===1?'QR':'QRs'} per frame.`);}
     // Periodically show a large control QR. Payload slots keep advancing independently.
-    const control=!paired||tick%9===0?hello:ack&&(peerAck||tick%3===0)?ack:grid&&tick%5===0?`SQ2P|${id}|${peer}|${incoming.count}`:'';
+    const control=!paired||tick%9===0?hello:ack&&(peerAck||tick%3===0)?ack:grid&&tick%5===0?`SQ2P|${id}|${peer}|${incoming.count}|${incoming.firstMissing()}`:'';
     tick++;
     const count=control||outgoing.frames.length===1?1:width===4&&outgoing.frames.length>=4?4:width>=2?2:1;
-    if(count===1){if(canvas.parentElement)canvas.parentElement.dataset.layout='single';draw(canvas,control||outgoing.frames[pos++%outgoing.frames.length]);return;}
+    if(count===1){if(canvas.parentElement)canvas.parentElement.dataset.layout='single';draw(canvas,control||outgoing.frames[requested>=0&&tick%2===0?requested:pos++%outgoing.frames.length]);return;}
     if(canvas.parentElement)canvas.parentElement.dataset.layout=String(count);
     for(let i=0;i<count;i++){const tile=tiles.current[i];if(tile)draw(tile,outgoing.frames[pos++%outgoing.frames.length]);}
 
@@ -110,7 +110,7 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false}:P
      return;
     }
     if(!paired)return;
-    if(grid&&raw.startsWith(`SQ2P|${peer}|${id}|`)){const n=Number(raw.split('|')[3]);if(Number.isInteger(n)&&n>lastReport&&n<=outgoing.frames.length){lastReport=n;reportAt=performance.now();}return;}
+    if(grid&&raw.startsWith(`SQ2P|${peer}|${id}|`)){const fields=raw.split('|'),n=Number(fields[3]),missing=Number(fields[4]);if(Number.isInteger(missing)&&missing>=0&&missing<outgoing.frames.length)requested=missing;else requested=-1;if(Number.isInteger(n)&&n>lastReport&&n<=outgoing.frames.length){lastReport=n;reportAt=performance.now();}return;}
     if(raw===`SQ1A|${peer}|${id}|${outgoing.digest}`){peerAck=true;finish();return;}
     if(decoding||incomingText!==undefined)return;
     const part=incoming.add(raw,peer);if(!part)return;
@@ -127,7 +127,7 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false}:P
      if(seenAt&&performance.now()-seenAt>2200)setProgress(old=>old.eta?{...old,eta:0}:old);
     }catch{setScanInfo('Camera is open but frames could not be read.');}finally{reading=false;}
    },190);
-   show();clock=window.setInterval(show,480);
+   show();clock=window.setInterval(show,grid?680:480);
    timeout=window.setTimeout(()=>fail('Camera Sync timed out. Nothing merged. Try again, Sound or .txt.'),Math.min(20*60_000,Math.max(90_000,outgoing.frames.length*720+45_000)));
    setStatus('Looking for the other device’s QR…');
   }catch{fail('Could not open the camera. Check site camera permission, or use Sound or .txt.');}

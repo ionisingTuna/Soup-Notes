@@ -12,6 +12,7 @@ export class VisualReceive {
  private parts=new Map<number,Uint8Array>();
  private digest='';total=0;
  get count(){return this.parts.size;}
+ firstMissing(){for(let i=0;i<this.total;i++)if(!this.parts.has(i))return i;return -1;}
  add(packet:string,id:string):{text?:string;digest:string}|null {
   const m=/^SQ1D\|([a-f\d]{16})\|([a-f\d]{8})\|(\d{1,4})\|(\d{1,4})\|([a-f\d]{8})\|([\w-]{0,294})$/.exec(packet);
   if(!m||m[1]!==id)return null;
