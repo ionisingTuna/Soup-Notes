@@ -3,7 +3,7 @@ import {noteFingerprint,type SoundCheckpoint} from './sound-checkpoint.ts';
 
 type Hooks = {readyToPlay?:()=>Promise<void>;play:(text:string,fast?:boolean,audible?:boolean,turbo?:boolean,level?:number)=>Promise<void>;status:(text:string)=>void; progress:(dir:'send'|'receive',n:number,total:number)=>void; done:(text:string)=>void; fail:(msg:string)=>void; checkpoint?:(value:SoundCheckpoint)=>void;quality?:(verified:number,total:number)=>void};
 const hex=(n:number)=>n.toString(16).padStart(4,'0');
-export function pairSound(note:string,id:string,h:Hooks,random=Math.random,options:{resume?:SoundCheckpoint;quiet?:boolean;slow?:boolean;wireNote?:string;wireVersion?:3|4|5|6}={}) {
+export function pairSound(note:string,id:string,h:Hooks,random=Math.random,options:{resume?:SoundCheckpoint;quiet?:boolean;slow?:boolean;wireNote?:string;wireVersion?:3|4|5|6|7}={}) {
   const wire=options.wireNote??note, version=options.wireVersion??2;
   const size=version>=6?pairedChunkBytes:chunkBytes;
   const frames=wire?makeFrames(wire,id,size):[], outgoing=noteFingerprint(note), wireFingerprint=noteFingerprint(wire), resume=options.resume;

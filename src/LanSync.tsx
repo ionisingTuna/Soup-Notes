@@ -1,17 +1,19 @@
-import {sendSound,receiveSound} from './sound';
-import {makeFrames} from './sound-protocol';
+import {compactDescription,expandDescription} from './lan-compact';
+import {syncSound} from './sound';
+import {pairedChunkBytes} from './sound-protocol';
 import {useEffect,useRef,useState} from 'react';
 import QRCode from 'qrcode';
 import {visualFrames,VisualReceive,visualId} from './visual-protocol';
-const prefix='SOUPLAN1:', zipped='SOUPLAN2:';
+const prefix='SOUPLAN1:', zipped='SOUPLAN2:', slim='SOUPLAN3:';
 const limit=360_000, step=8192;
 async function encode(x:RTCSessionDescriptionInit){
+ const compact=compactDescription(x);if(compact)return compact;
  const raw=JSON.stringify(x), plain=prefix+btoa(raw);
  if(!('CompressionStream' in globalThis))return plain;
  try{const data=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());const short=zipped+btoa(String.fromCharCode(...data));return short.length<plain.length?short:plain;}catch{return plain;}
 }
 async function decode(raw:string,type:'offer'|'answer'):Promise<RTCSessionDescriptionInit>{
- const s=raw.trim();if((!s.startsWith(prefix)&&!s.startsWith(zipped))||s.length>32000)throw new Error('Invalid pairing code');
+ const s=raw.trim();if(s.startsWith(slim)&&s.length<1800)return expandDescription(s,type);if((!s.startsWith(prefix)&&!s.startsWith(zipped))||s.length>32000)throw new Error('Invalid pairing code');
  let rawJson=atob(s.slice(prefix.length));
  if(s.startsWith(zipped)){
   const bytes=Uint8Array.from(rawJson,c=>c.charCodeAt(0)),reader=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
@@ -51,7 +53,7 @@ export default function LanSync({note,complete,undo}:{note:string;complete:(note
     if(piece){if(!peerId)peerId=piece[1];const part=parts.add(found!.replace(/^SL1D/,'SQ1D'),peerId);
      if(!part?.text){setScanInfo(`${frame} frames · ${method} · Pairing QR ${parts.count}/${parts.total||'?'} parts`);return;}found=part.text;
     }
-    if(found?.startsWith(prefix)||found?.startsWith(zipped)){setInput(found);endScan();setScanInfo(`${frame} frames · ${method} · Wi-Fi QR read`);setStatus('Code scanned. Continuing automatically…');}
+    if(found?.startsWith(prefix)||found?.startsWith(zipped)||found?.startsWith(slim)){setInput(found);endScan();setScanInfo(`${frame} frames · ${method} · Wi-Fi QR read`);setStatus('Code scanned. Continuing automatically…');}
     else if(found||frame%3===1)setScanInfo(`${frame} frames · ${method} · ${found?'QR read, but not a Soup Notes Wi-Fi code':'no readable QR yet'}`);
    }catch{setScanInfo('Camera is open but frames could not be read. Paste the code instead.');}finally{busy=false;}},210);
   }catch{endScan();setScanInfo('');setStatus('Camera unavailable. Paste the pairing code instead.');}
@@ -62,14 +64,13 @@ export default function LanSync({note,complete,undo}:{note:string;complete:(note
   const progress=(done:number,total:number)=>setAudioProgress({done,total});
   const fail=()=>{stopAudio();setStatus('Could not exchange the Wi-Fi code over sound. Use QR or paste instead.');};
   try{
-   if(role==='play'){
-    const payload=code.startsWith(zipped)?'SLZ'+code.slice(zipped.length):'SLP'+code.slice(prefix.length);
-    acoustic.current=sendSound(makeFrames(payload),progress,()=>{stopAudio();setStatus('Pairing code played. Continue on the other device.');},fail);
-    setStatus('Playing the pairing code. Keep the receiving device close.');
-   }else{
-    acoustic.current=receiveSound(raw=>{stopAudio();const kind=raw.slice(0,3);if(!['SLZ','SLP'].includes(kind)){setStatus('Heard sound, but not a Wi-Fi pairing code.');return;}setInput((kind==='SLZ'?zipped:prefix)+raw.slice(3));setStatus('Wi-Fi code received. Continuing automatically…');},progress,fail);
-    setStatus('Listening. On the other device, tap Play code.');
-   }
+   const payload=role==='listen'?'':(code.startsWith(slim)?'SLC':code.startsWith(zipped)?'SLZ':'SLP')+code.slice(prefix.length);
+   acoustic.current=syncSound(payload,msg=>setStatus(msg),(dir,done,total)=>{if(dir===(role==='listen'?'receive':'send'))progress(done,total);},raw=>{
+    stopAudio();if(role==='play'){setStatus('Pairing code received by the other device.');return;}
+    const kind=raw.slice(0,3);if(!['SLC','SLZ','SLP'].includes(kind)){setStatus('Heard sound, but not a Wi-Fi pairing code.');return;}
+    setInput((kind==='SLC'?slim:kind==='SLZ'?zipped:prefix)+raw.slice(3));setStatus('Wi-Fi code received. Continuing automatically…');
+   },fail,false,true,undefined,undefined,undefined,true);
+   setStatus(role==='play'?'Pairing with the listening device…':'Listening. On the other device, tap Play Code.');
    void acoustic.current.ready.catch(fail);
   }catch{fail();}
  }
@@ -111,7 +112,7 @@ export default function LanSync({note,complete,undo}:{note:string;complete:(note
  {mode==='idle'&&<><p>Put both devices on the same Wi-Fi or hotspot. Start on one device and join on the other. No server or relay is used. This is same-network Wi-Fi, not Wi-Fi Direct. Only share codes with your intended device.</p><div className="row wrap"><button aria-label="CREATE OFFER" onClick={()=>void offer()} disabled={typeof RTCPeerConnection==='undefined'}>START ON THIS DEVICE</button><button aria-label="JOIN WITH OFFER" className="secondary" onClick={()=>{setMode('answer');setInput('');setStatus('Scan the code shown on the first device.');}}>JOIN FROM THIS DEVICE</button></div></>}
  {receiveCode&&<><button className="secondary" disabled={scanning||!navigator.mediaDevices?.getUserMedia} onClick={()=>void scanCode()}>SCAN CODE</button><button className="secondary" disabled={!!audioMode||!navigator.mediaDevices?.getUserMedia} onClick={()=>wifiSound('listen')}>LISTEN FOR CODE</button><details><summary>Paste a pairing code instead</summary><label>{mode==='offer'?'REPLY CODE':'OFFER CODE'}<textarea value={input} onChange={e=>setInput(e.target.value)} maxLength={32000}/></label></details></>}
  {scanInfo&&scanning&&<p className="meta">{scanInfo}</p>}<video className="local-preview" ref={video} hidden={!scanning} playsInline muted autoPlay/>{scanning&&<button className="secondary" onClick={endScan}>STOP SCANNING</button>}
- {showCode&&<>{qr?<figure><img src={qr} alt="Local connection pairing QR"/>{code.length>300&&<figcaption>Keep the other device pointed here while the QR cycles through its parts.</figcaption>}</figure>:<p className="meta">If no QR appears, share the text code below.</p>}<div className="row wrap"><button className="secondary" disabled={!!audioMode} onClick={()=>wifiSound('play')}>PLAY CODE</button><span className="meta">Audible pairing only · about {Math.max(1,Math.ceil(Math.ceil((code.length-6)/60)*8/60))} min for this code.</span></div><details><summary>Share the text code instead</summary><label>YOUR PAIRING CODE<textarea value={code} readOnly onFocus={e=>e.target.select()}/></label><button className="secondary" onClick={()=>void navigator.clipboard?.writeText(code).then(()=>setStatus('Pairing code copied.'),()=>setStatus('Select and copy the code above.'))}>COPY CODE</button></details></>}
+ {showCode&&<>{qr?<figure><img src={qr} alt="Local connection pairing QR"/>{code.length>300&&<figcaption>Keep the other device pointed here while the QR cycles through its parts.</figcaption>}</figure>:<p className="meta">If no QR appears, share the text code below.</p>}<div className="row wrap"><button className="secondary" disabled={!!audioMode} onClick={()=>wifiSound('play')}>PLAY CODE</button><span className="meta">Brief audible controls, quiet data first · about {Math.ceil((Math.ceil((code.length-6)/pairedChunkBytes)*9+20)/5)*5} sec for this code before retries.</span></div><details><summary>Share the text code instead</summary><label>YOUR PAIRING CODE<textarea value={code} readOnly onFocus={e=>e.target.select()}/></label><button className="secondary" onClick={()=>void navigator.clipboard?.writeText(code).then(()=>setStatus('Pairing code copied.'),()=>setStatus('Select and copy the code above.'))}>COPY CODE</button></details></>}
  {mode==='offer'&&code&&!showReply&&<button onClick={()=>{setShowReply(true);setInput('');setStatus('Scan the reply shown on the other device.');}}>READY TO SCAN THE REPLY</button>}
  {mode==='offer'&&showReply&&<button className="secondary" onClick={()=>{endScan();setShowReply(false);setStatus('Showing your code again.');}}>SHOW MY CODE AGAIN</button>}
  {audioMode&&<div><progress aria-label="Sound pairing progress" max={Math.max(audioProgress.total,1)} value={audioProgress.total?audioProgress.done:undefined}/><button className="secondary" onClick={()=>{stopAudio();setStatus('Sound pairing stopped.');}}>STOP SOUND</button></div>}
