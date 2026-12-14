@@ -1,14 +1,18 @@
 import {useEffect,useRef,useState} from 'react';
+import {syncSound} from './sound';
 import QRCode from 'qrcode';
 import {visualFrames,visualId,VisualReceive} from './visual-protocol';
 import {packSoundNote,unpackSoundNote} from './sound-compression';
 
-type Props={note:string;complete:(text:string)=>string;undo:()=>boolean};
-export default function CameraSync({note,complete,undo}:Props){
+type Props={note:string;complete:(text:string)=>string;undo:()=>boolean;mixed?:boolean};
+export default function CameraSync({note,complete,undo,mixed=false}:Props){
  const codeArea=useRef<HTMLDivElement>(null);
  const [qrSize,setQrSize]=useState(0);
  const screen=useRef<HTMLDialogElement>(null);
  const video=useRef<HTMLVideoElement>(null), qr=useRef<HTMLCanvasElement>(null);
+ const [audioInfo,setAudioInfo]=useState('');
+ const [audioProgress,setAudioProgress]=useState<Partial<Record<'send'|'receive',{n:number;t:number}>>>({});
+ const [audioQuality,setAudioQuality]=useState<number>();
  const run=useRef<{stop:()=>void}|null>(null);
  const [active,setActive]=useState(false),[status,setStatus]=useState(''),[progress,setProgress]=useState({count:0,total:0,eta:0}),[rear,setRear]=useState(false),[preview,setPreview]=useState(false),[compact,setCompact]=useState(false);
  useEffect(()=>{
@@ -27,11 +31,25 @@ export default function CameraSync({note,complete,undo}:Props){
  useEffect(()=>{const hidden=()=>{if(document.hidden&&run.current){run.current.stop();setActive(false);setStatus('Camera Sync stopped when the app was hidden. Start again on both devices.');}};document.addEventListener('visibilitychange',hidden);return()=>{document.removeEventListener('visibilitychange',hidden);run.current?.stop();};},[]);
  async function start(){
   if(run.current)return;
-  setPreview(false);setActive(true);setStatus('Opening camera…');setProgress({count:0,total:0,eta:0});
-  let closed=false, stream:MediaStream|undefined, clock:number|undefined, scan:number|undefined, timeout:number|undefined, linger:number|undefined;
-  function stop(){closed=true;clearInterval(clock);clearInterval(scan);clearTimeout(timeout);clearTimeout(linger);stream?.getTracks().forEach(t=>t.stop());if(video.current)video.current.srcObject=null;run.current=null;}
+  setAudioProgress({});setAudioQuality(undefined);setAudioInfo('');setPreview(false);setActive(true);setStatus('Opening camera…');setProgress({count:0,total:0,eta:0});
+  let closed=false,cameraFailed=false,soundFailed=!mixed,merged=false, winner='', audio:ReturnType<typeof syncSound>|undefined, stream:MediaStream|undefined, clock:number|undefined, scan:number|undefined, timeout:number|undefined, linger:number|undefined, mixedLimit:number|undefined;
+  function stopCamera(){clearInterval(clock);clearInterval(scan);clearTimeout(timeout);clearTimeout(linger);stream?.getTracks().forEach(t=>t.stop());if(video.current)video.current.srcObject=null;}
+  function stop(){closed=true;stopCamera();clearTimeout(mixedLimit);audio?.stop();run.current=null;}
+  function finishMode(message:string){stop();setActive(false);setStatus(message);}
+  function apply(text:string,path:string){if(!merged){merged=true;winner=text?complete(text):'Sync finished. No incoming lines.';setStatus(`${path} finished. ${winner}`);}return winner;}
   run.current={stop};
-  const fail=(message:string)=>{if(!closed){stop();setActive(false);setStatus(message);}};
+  const fail=(message:string)=>{if(closed)return;cameraFailed=true;stopCamera();if(!mixed||soundFailed)finishMode(winner||message);else setStatus('Camera unavailable. Continuing with sound.');};
+  if(mixed){
+   const failSound=()=>{if(closed)return;soundFailed=true;setAudioInfo('Sound unavailable. Camera can continue.');if(cameraFailed)finishMode(winner||'Neither sync path worked. Check permissions, or use .txt.');};
+   try{
+    audio=syncSound(note,msg=>setAudioInfo(msg),(direction,n,t)=>setAudioProgress(old=>({...old,[direction]:{n,t}})),text=>{
+     if(closed)return;apply(text,'Sound');setAudioInfo('Sound verified.');
+     if(cameraFailed)finishMode(winner);
+     else mixedLimit=window.setTimeout(()=>finishMode(winner),15_000);
+    },failSound,false,true,undefined,undefined,(n,t)=>setAudioQuality(Math.round(n/t*100)));
+    void audio.ready.catch(failSound);
+   }catch{failSound();}
+  }
   try{
    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:rear?'environment':'user'},width:{ideal:900}}});
    if(closed){stream.getTracks().forEach(t=>t.stop());return;}
@@ -52,10 +70,10 @@ export default function CameraSync({note,complete,undo}:Props){
    };
    function finish(){
     if(incomingText===undefined||!peerAck||result)return;
-    result=incomingText?complete(incomingText):'Camera Sync finished. No incoming lines.';
+    result=apply(incomingText,'Camera');
     setStatus(`Both devices verified the transfer. Keep cameras pointed for a moment. ${result}`);
     clearTimeout(timeout);
-    linger=window.setTimeout(()=>{stop();setActive(false);setStatus(result);},7000);
+    linger=window.setTimeout(()=>finishMode(result),7000);
    }
    async function accept(raw:string){
     if(closed)return;
@@ -86,13 +104,14 @@ export default function CameraSync({note,complete,undo}:Props){
   }catch{fail('Could not open the camera. Check site camera permission, or use Sound or .txt.');}
  }
  return <section className="camera-sync" aria-label="Camera sync">
-  <p>On both devices, open Camera Sync and point each camera at the other screen. The QR changes in place; the screen does not flash. Anyone who scans the codes could read the note.</p>
-  <div className="row wrap"><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>void start()}>START CAMERA SYNC</button><label><input type="checkbox" checked={rear} disabled={active} onChange={e=>setRear(e.target.checked)}/> Try rear camera</label></div>
+  <p>{mixed?'Choose Mixed on both devices. Camera and sound run in parallel; the first complete transfer merges once. Both camera and microphone permissions may be requested.':'On both devices, open Camera Sync and point each camera at the other screen.'} The QR changes in place; the screen does not flash. Anyone nearby who scans or records a transfer could read the note.</p>
+  <div className="row wrap"><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>void start()}>{mixed?'START MIXED SYNC':'START CAMERA SYNC'}</button><label><input type="checkbox" checked={rear} disabled={active} onChange={e=>setRear(e.target.checked)}/> Try rear camera</label></div>
   {!navigator.mediaDevices?.getUserMedia&&<p>Camera access is unavailable here. Use Sound or .txt instead.</p>}
   <dialog ref={screen} className="camera-full" aria-label="Camera Sync full screen" onCancel={e=>{e.preventDefault();run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>
-    <div className="camera-full-tools"><button className="secondary" onClick={()=>{run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>STOP CAMERA</button><button className="secondary" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{preview?'HIDE PREVIEW':'SHOW PREVIEW'}</button><button className="secondary" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'LARGER QR':'SMALLER QR'}</button></div>
+    <div className="camera-full-tools"><button className="secondary" onClick={()=>{run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>{mixed?'STOP SYNC':'STOP CAMERA'}</button><button className="secondary" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{preview?'HIDE PREVIEW':'SHOW PREVIEW'}</button><button className="secondary" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'LARGER QR':'SMALLER QR'}</button></div>
     <div className="camera-full-code" ref={codeArea}><div className="camera-qr-size" style={{width:qrSize,height:qrSize}}><canvas ref={qr} aria-label="Outgoing QR code"/></div><video className={preview?'camera-visible':'camera-hidden'} muted playsInline autoPlay ref={video} aria-label="Camera preview"/></div>
     <div className="camera-full-status"><progress aria-label="Camera sync progress" max={Math.max(progress.total,1)} value={progress.total?progress.count:undefined}/>
+    {mixed&&<p className="meta">Sound: {audioInfo||'Opening microphone…'} {audioProgress.send&&audioProgress.receive?` · ${audioProgress.send.n+audioProgress.receive.n}/${audioProgress.send.t+audioProgress.receive.t} chunks`:''}{audioQuality!==undefined?` · ${audioQuality}% first pass`:''}</p>}
     <p className="meta" role="status">{status}{progress.total>0&&<> · {progress.count}/{progress.total} chunks{progress.eta>0?` · About ${progress.eta} sec incoming`:''}</>}</p></div>
   </dialog>
   {!active&&status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undo()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}
