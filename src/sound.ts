@@ -84,3 +84,42 @@ export async function testPing(){
  try {await context.resume();const tone=context.createOscillator();const gain=context.createGain();gain.gain.setValueAtTime(.08,context.currentTime);tone.frequency.value=950;tone.connect(gain).connect(context.destination);tone.onended=()=>{void context.close();};tone.start();tone.stop(context.currentTime+1);}
  catch(error){void context.close();throw error;}
 }
+
+import { pairSound } from './sound-pair';
+export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'send'|'receive',n:number,total:number)=>void, done:(s:string)=>void, fail:(s:string)=>void, slow=false) {
+  const context=audioContext();
+  let closed=false, stream:MediaStream|undefined, dispose:(()=>void)|undefined, pair:ReturnType<typeof pairSound>|undefined;
+  let playback:AudioBufferSourceNode|undefined;
+  const stop=()=>{if(closed)return;closed=true;pair?.stop();stream?.getTracks().forEach(t=>t.stop());try{playback?.stop();}catch{/* already ended */}dispose?.();void context.close();};
+  const ready=(async()=>{
+    await context.resume();
+    stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    if(closed){stream.getTracks().forEach(t=>t.stop());return;}
+    const g=await modem(); if(closed)return;
+    await context.audioWorklet.addModule(new URL('audio-capture.js',document.baseURI));if(closed)return;
+    const rp=g.getDefaultParameters(),tp=g.getDefaultParameters();
+    rp.operatingMode=g.GGWAVE_OPERATING_MODE_RX;rp.sampleRateInp=48000;rp.sampleFormatInp=g.SampleFormat.GGWAVE_SAMPLE_FORMAT_F32;
+    tp.operatingMode=g.GGWAVE_OPERATING_MODE_TX;tp.sampleRateOut=48000;tp.sampleFormatOut=g.SampleFormat.GGWAVE_SAMPLE_FORMAT_F32;
+    let rx=g.init(rp);const tx=g.init(tp);
+    dispose=()=>{if(rx>=0)g.free(rx);if(tx>=0)g.free(tx);};
+    if(rx<0||tx<0)throw new Error('Could not start sound');
+    const id=Array.from(crypto.getRandomValues(new Uint8Array(3)),n=>n.toString(16).padStart(2,'0')).join('');
+    pair=pairSound(note,id,{status,progress,done:text=>{stop();done(text);},fail:text=>{stop();fail(text);},play:text=>new Promise((resolve,reject)=>{
+      if(closed)return resolve();
+      const encoded=g.encode(tx,text,slow?g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL:g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_FAST,18);
+      if(!encoded?.length)return reject(new Error('Could not encode tone'));
+      // Reset the decoder between turns so our own tone tail never enters its state.
+      if(rx>=0){g.free(rx);rx=-1;}
+      const pcm=new Float32Array(new Uint8Array(encoded).buffer), buffer=context.createBuffer(1,pcm.length,48000);
+      buffer.copyToChannel(pcm,0);const source=context.createBufferSource();playback=source;source.buffer=buffer;source.connect(context.destination);
+      source.onended=()=>{source.disconnect();playback=undefined;if(!closed){rx=g.init(rp);if(rx<0){reject(new Error('Could not resume microphone'));return;}}resolve();};source.start();
+    })});
+    const capture=new AudioWorkletNode(context,'soup-capture');
+    capture.port.onmessage=({data}:MessageEvent<Float32Array>)=>{
+      if(closed||rx<0)return;const packet=g.decode(rx,new Uint8Array(data.buffer));
+      if(packet?.length)void pair?.receive(packet).catch(()=>{stop();fail('Sound Sync stopped early. No changes made.');});
+    };
+    context.createMediaStreamSource(stream).connect(capture);capture.connect(context.destination);pair.start();
+  })().catch(error=>{stop();throw error;});
+  return {stop,ready};
+}

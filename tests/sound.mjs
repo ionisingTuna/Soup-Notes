@@ -28,11 +28,14 @@ const file=join(temp,'sound.wav');await writeFile(file,Buffer.concat([wav,body])
 const url=process.env.SOUP_URL ?? 'http://localhost:4173/';
 const browser=await chromium.launch({channel:process.env.SOUP_CHROME || 'chrome',args:['--use-fake-device-for-media-stream',`--use-file-for-fake-audio-capture=${file}`]});
 try {
- const ctx=await browser.newContext({permissions:['microphone']});const p=await ctx.newPage();await p.goto(url);await p.waitForFunction(()=>!!navigator.serviceWorker.controller);await ctx.setOffline(true);await p.reload();
- await p.getByText('MORE',{exact:true}).click();await p.getByText('Sound transfer (experimental)',{exact:true}).click();await p.getByRole('button',{name:'RECEIVE: USES MICROPHONE'}).click();
+ for(const local of ['Local phone A','Local phone B']){
+ const ctx=await browser.newContext({permissions:['microphone']});const p=await ctx.newPage();await p.goto(url);await p.waitForFunction(()=>!!navigator.serviceWorker.controller);await p.getByRole('textbox',{name:'New line'}).fill(local);await p.getByRole('button',{name:'ADD',exact:true}).click();await ctx.setOffline(true);await p.reload();
+ await p.getByRole('button',{name:'SYNC',exact:true}).click();await p.getByText('Sound options',{exact:true}).click();await p.getByRole('button',{name:'RECEIVE: USES MICROPHONE'}).click();
  const preview=p.getByRole('region',{name:'Preview imported lines'});await preview.waitFor({timeout:18000});assert.equal(await preview.locator('pre').textContent(),text);
- assert.equal(await p.locator('.lines li').count(),0);await p.getByRole('button',{name:'REPLACE NOTE'}).click();assert.equal(await p.locator('.lines li').count(),3);await p.getByText('RECEIVED 2 / 2 CHUNKS').waitFor();
- await p.getByRole('button',{name:'SEND: PLAYS SOUND'}).click();await p.getByText(/Finished playing/).waitFor({timeout:22000});await p.getByText('SENT 2 / 2 CHUNKS').waitFor();
+ assert.equal(await p.locator('.lines li').count(),1);if(local==='Local phone A')await preview.screenshot({path:'/downloads/soup-sync-merge-preview.png'});await p.getByRole('button',{name:'MERGE NEW LINES'}).click();assert.equal(await p.locator('.lines li').count(),4);assert.equal((await p.locator('.line-text').allTextContents())[0],local);await p.getByText('RECEIVED 2 / 2 CHUNKS').waitFor();
+ await p.getByRole('button',{name:'SEND: PLAYS SOUND'}).click();await p.getByText(/Finished playing/).waitFor({timeout:22000});await p.getByText(/SENT (2 \/ 2|3 \/ 3) CHUNKS/).waitFor();await p.getByText('RECEIVED 2 / 2 CHUNKS').waitFor();
  await p.getByLabel('Missing chunk numbers').fill('2');await p.getByRole('button',{name:'REPLAY THESE CHUNKS'}).click();await p.getByText('SENT 1 / 1 CHUNKS').waitFor({timeout:10000});
+ if(local==='Local phone A')await p.locator('.transfer').screenshot({path:'/downloads/soup-two-way-progress.png'});await ctx.close();
+ }
  console.log('PASS: offline worklet decodes a synthetic WAV through the browser microphone path, previews before applying, and completes sound playback');
 } finally {await browser.close();await rm(temp,{recursive:true,force:true});}

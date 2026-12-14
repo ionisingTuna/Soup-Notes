@@ -14,7 +14,14 @@
     <title>Soup Notes</title>
   </head>
   <body>
+    <main id="recovery" class="recovery">
+      <h1>Soup Notes</h1>
+      <p id="recovery-message">Opening your note. If this screen stays here, reload or download a backup of what this browser has saved.</p>
+      <p><a href="./">Reload Soup Notes</a> <button id="recovery-download" type="button" hidden>Download saved note</button></p>
+      <p id="recovery-result" role="status"></p>
+    </main>
     <div id="root"></div>
+    <script defer src="./recovery.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

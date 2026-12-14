@@ -11,8 +11,9 @@ const requests=[];
 ctx.on('request',r=>requests.push({url:r.url(),method:r.method(),body:r.postData()}));
 const button=(name,page=p)=>page.getByRole('button',{name,exact:true});
 const field=(name,page=p)=>page.getByRole('textbox',{name,exact:true});
+const mode=async(name,page=p)=>{const change=button(name+' MODE',page);if(await change.getAttribute('aria-pressed')!=='true')await change.click();};
 const lines=(page=p)=>page.locator('.lines .line-text').allTextContents();
-const more=async(page=p)=>{const summary=page.locator('details.more > summary');if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();};
+const more=async(page=p)=>{const summary=page.locator('details.more > summary');if(!await summary.evaluate(el=>el.parentElement.open))await summary.click(); const view=page.getByText('View and order',{exact:true});if(!await view.evaluate(el=>el.parentElement.open))await view.click();};
 const a='The workshop starts at 10:30 on Tuesday.';
 const b='[ ] Email Sam about Friday.';
 const c='The library card is in the red folder.';
@@ -21,7 +22,7 @@ try {
   await button('TRY A SAMPLE NOTE').click(); assert.deepEqual(await lines(),[a,c]);
   await more();await button('REMOVE SAMPLE LINES').click(); assert.deepEqual(await lines(),[]);
   await button('UNDO').click(); assert.deepEqual(await lines(),[a,c]);
-  await field('New line').fill(a); await field('New line').press('Enter');
+  await mode('ADD');await field('New line').fill(a); await mode('ADD');await field('New line').press('Enter');
   await button('ADD ANYWAY').waitFor(); assert.deepEqual(await lines(),[a,c]);
   await button('ADD ANYWAY').click(); assert.deepEqual(await lines(),[a,c,a]);
   await button('UNDO').click();
@@ -38,18 +39,18 @@ try {
   const paste=field('New line');await paste.evaluate(el=>{ const data=new DataTransfer();data.setData('text/plain','Museum closes at six.\nBike needs oil.');el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));});
   await button('ADD LINES').click(); assert.deepEqual(await lines(),[a,c,'Museum closes at six.','Bike needs oil.']);await button('UNDO').click();
   await more();
-  await field('Paste transferred note').fill('Other device line');await button('PREVIEW PASTED NOTE').click();assert.deepEqual(await lines(),[a,c]);await button('REPLACE NOTE').click();assert.deepEqual(await lines(),['Other device line']);await button('UNDO').click();
-  await p.locator('input[accept="text/plain,.txt"]').setInputFiles({name:'backup.txt',mimeType:'text/plain',buffer:Buffer.from('A restored line\nSecond restored line')});await button('REPLACE NOTE').click();assert.deepEqual(await lines(),['A restored line','Second restored line']);await button('UNDO').click();
+  await button('SYNC').click();await p.getByText('Text and QR',{exact:true}).click();await field('Paste transferred note').fill('Other device line');await button('PREVIEW PASTED NOTE').click();assert.deepEqual(await lines(),[a,c]);await button('MERGE NEW LINES').click();assert.deepEqual(await lines(),[a,c,'Other device line']);await button('UNDO').click();
+  await p.getByText('Backup and share',{exact:true}).click();await p.locator('input[accept="text/plain,.txt"]').setInputFiles({name:'backup.txt',mimeType:'text/plain',buffer:Buffer.from('A restored line\nSecond restored line')});await button('CHOOSE REPLACE INSTEAD').click();await button('REPLACE NOTE').click();assert.deepEqual(await lines(),['A restored line','Second restored line']);await button('UNDO').click();
   await button('SHOW QR').click(); await p.getByRole('img',{name:/QR code/}).waitFor();await button('HIDE QR').click();
-  await p.getByLabel('Text size').selectOption('larger');assert.equal(await p.locator('main').getAttribute('class'),'page text-larger');await p.getByLabel('Text size').selectOption('normal');
+  await p.getByLabel('Text size').selectOption('larger');assert.equal(await p.locator('main.page').getAttribute('class'),'page text-larger');await p.getByLabel('Text size').selectOption('normal');
   await p.emulateMedia({media:'print'});assert.equal(await p.locator('.print-note').isVisible(),true);assert.equal(await button('ASK').isVisible(),false);await p.emulateMedia({media:'screen'});
   await more();
   await p.setViewportSize({width:320,height:800});assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth),true);
   if(out) await p.screenshot({path:`${out}/soup-notes-mobile.png`,fullPage:true,scale:'css'});
-  await field('Question').fill('How many tasks are open?');await button('ASK').click();await p.getByText('1 open to-dos.',{exact:false}).waitFor();
+  await mode('ASK');await field('Question').fill('How many tasks are open?');await button('ASK').click();await p.getByText('1 open to-dos.',{exact:false}).waitFor();
   assert.ok(requests.every(r=>!r.url.includes('huggingface.co')));
-  await field('New line').fill('lou birthday 23 december');await field('New line').press('Enter');
-  await field('Question').fill('When is lou birthday');await button('ASK').click();await p.locator('.answer-text').getByText('23 december',{exact:true}).waitFor();
+  await mode('ADD');await field('New line').fill('lou birthday 23 december');await mode('ADD');await field('New line').press('Enter');
+  await mode('ASK');await field('Question').fill('When is lou birthday');await button('ASK').click();await p.locator('.answer-text').getByText('23 december',{exact:true}).waitFor();
   await p.getByRole('button',{name:/Jump to source: lou birthday 23 december/}).waitFor();
   assert.ok(requests.every(r=>!r.url.includes('/models/')));
   await button('UNDO').click();
@@ -57,7 +58,7 @@ try {
   await button('RETRY SETUP').click();await button('STOP AI').click();await p.getByText('Stopped. Your note is unchanged.').waitFor();
   await button('SET UP OFFLINE AI').click();await button('SUGGEST QUESTIONS').waitFor({timeout:85000});
   await button('SUGGEST QUESTIONS').click();await p.locator('.suggestions button').first().waitFor({timeout:20000});
-  const ask=async(q,page=p)=>{await field('Question',page).fill(q);await button('ASK',page).click();await page.locator('section[aria-labelledby=ask] > .answer').waitFor({timeout:20000});return page.locator('section[aria-labelledby=ask] > .answer').innerText();};
+  const ask=async(q,page=p)=>{await mode('ASK',page);await field('Question',page).fill(q);await button('ASK',page).click();await page.locator('section[aria-labelledby=ask] > .answer').waitFor({timeout:20000});return page.locator('section[aria-labelledby=ask] > .answer').innerText();};
   assert.match(await ask('When does the workshop start?'),/10:30/i);
   assert.match(await p.locator('.source-line small').innerText(),/Today/);
   assert.match(await ask('What is the workshop address?'),/couldn't find enough evidence/i);
@@ -67,7 +68,7 @@ try {
   assert.equal(await p.evaluate(()=>document.activeElement?.tagName),'LI');await button('BACK TO ANSWER').click();assert.match(await p.evaluate(()=>document.activeElement?.getAttribute('aria-label')),/Jump to source/);
   await more();await button('USE MARKERS').click();await p.getByLabel('2 uses',{exact:true}).waitFor();
   await button('RANK BY USE').click();await button('NOTES').click();assert.deepEqual(await lines(),[a,c]);await button('UNDO').click();assert.deepEqual(await lines(),[a,c]);
-  for(const line of ['Desk location: North room','Desk location: South room']){await field('New line').fill(line);await field('New line').press('Enter');}
+  for(const line of ['Desk location: North room','Desk location: South room']){await mode('ADD');await field('New line').fill(line);await mode('ADD');await field('New line').press('Enter');}
   assert.match(await ask('What is the desk location?'),/may disagree/);
   await button('UNDO').click();await button('UNDO').click();
   await p.close();const requestCutoff=requests.length;await ctx.setOffline(true);
@@ -79,7 +80,7 @@ try {
   await button('DISMISS ANSWER LOG',cold).click();
   await button('SAVE ANSWER TO NOTE',cold).click();await more(cold);assert.match((await lines(cold)).at(-1),/\[\d{4}-\d{2}-\d{2}\] in the red folder/);await button('UNDO',cold).click();
   await button(`Actions for: ${c}`,cold).click();await button('ASK ABOUT THIS LINE',cold).click();assert.match(await ask('When does the workshop start?',cold),/couldn't find enough evidence/);await button('ASK WHOLE NOTE',cold).click();
-  await field('New line',cold).fill('mila birthday 23 december');await field('New line',cold).press('Enter');
+  await mode('ADD',cold);await field('New line',cold).fill('mila birthday 23 december');await mode('ADD',cold);await field('New line',cold).press('Enter');
   for(const q of ['when is milas birthday',"when is mila's birthday",'milas birthday','mila birthday?','birthday mila']) {
     assert.match(await ask(q,cold),/23 december/i);
     await cold.getByRole('button',{name:/Jump to source: mila birthday 23 december/}).waitFor();
@@ -88,14 +89,14 @@ try {
   await more(cold);await button('UNDO',cold).click();
   const longNote=Array.from({length:179},(_,i)=>`Synthetic inventory bin ${i} contains a spare marker.`).concat('The library card is in the red folder.').join('\n');
   await cold.locator('input[accept="text/plain,.txt"]').setInputFiles({name:'large.txt',mimeType:'text/plain',buffer:Buffer.from(longNote)});
-  await button('REPLACE NOTE',cold).click();
+  await button('CHOOSE REPLACE INSTEAD',cold).click();await button('REPLACE NOTE',cold).click();
   const started=Date.now();
   assert.match(await ask('Where is the library card?',cold),/red folder/);
   console.log(`180-line offline scan: ${Date.now()-started} ms`);
   await more(cold);await button('UNDO',cold).click();
-  await more(cold);const downloading=cold.waitForEvent('download');await button('DOWNLOAD .TXT',cold).click();
+  await more(cold);const backup=cold.getByText('Backup and share',{exact:true});if(!await backup.evaluate(el=>el.parentElement.open))await backup.click();const downloading=cold.waitForEvent('download');await button('DOWNLOAD .TXT',cold).click();
   assert.equal(await readFile(await (await downloading).path(),'utf8'),[a,b,c].join('\n'));
-  await field('New line',cold).fill('Added entirely offline.');await field('New line',cold).press('Enter');await cold.reload();assert.equal((await lines(cold)).at(-1),'Added entirely offline.');
+  await mode('ADD',cold);await field('New line',cold).fill('Added entirely offline.');await mode('ADD',cold);await field('New line',cold).press('Enter');await cold.reload();assert.equal((await lines(cold)).at(-1),'Added entirely offline.');
   assert.ok(requests.slice(requestCutoff).every(r=>r.url.startsWith(new URL(url).origin) || r.url.startsWith('blob:')));
   assert.ok(requests.every(r=>r.url.startsWith(new URL(url).origin) || r.url.startsWith('blob:')), 'unexpected cross-origin request');
   assert.ok(requests.every(r=>r.method==='GET' && r.body===null && !['Email Sam','mila birthday','Where is the library card','red folder','Synthetic inventory'].some(text=>decodeURIComponent(r.url).includes(text))));
@@ -103,16 +104,16 @@ try {
   const wide=await desktop.newPage();await wide.goto(url);
   const fakeData={lines:[{id:'stale',text:'An older fact',uses:0,touched:'2024-01-01T00:00:00Z'},{id:'new',text:'A fresher fact',uses:0}],history:[],updated:'2024-01-01T00:00:00Z'};
   await wide.evaluate(value=>localStorage.setItem('soup-notes:document:v2',JSON.stringify(value)),fakeData);await wide.reload();
-  await more(wide);await wide.getByText(/WEEKLY REVIEW/).waitFor();await button('REVIEW STALE LINES',wide).click();assert.deepEqual(await lines(wide),['An older fact']);
+  await more(wide);await wide.getByText('Backup and share',{exact:true}).click();await wide.getByText(/WEEKLY REVIEW/).waitFor();await button('REVIEW STALE LINES',wide).click();assert.deepEqual(await lines(wide),['An older fact']);
   await button('SHOW ALL',wide).click();await button('COPY ALL',wide).click();assert.equal(await wide.evaluate(()=>navigator.clipboard.readText()),'An older fact\nA fresher fact');
   await field('Find in note',wide).fill('frsher');assert.deepEqual(await lines(wide),['A fresher fact']);await field('Find in note',wide).fill('');
   await button('SELECT LINES',wide).click();await wide.getByLabel('Select line: An older fact',{exact:true}).check();await wide.getByLabel('Select line: A fresher fact',{exact:true}).check();await button('DELETE SELECTED',wide).click();assert.deepEqual(await lines(wide),[]);await button('UNDO',wide).click();
   const due='[ ] Visit the library due:2020-01-01';
-  await field('New line',wide).fill(due);await field('New line',wide).press('Enter');await button('DUE SOON',wide).click();assert.match((await lines(wide))[0],/library/);await button('SHOW ALL LINES',wide).click();await button('UNDO',wide).click();await button('NOTES',wide).click();
-  await field('New line',wide).fill('Visit #work https://example.invalid/guide');await field('New line',wide).press('Enter');
+  await mode('ADD',wide);await field('New line',wide).fill(due);await mode('ADD',wide);await field('New line',wide).press('Enter');await button('DUE SOON',wide).click();assert.match((await lines(wide))[0],/library/);await button('SHOW ALL LINES',wide).click();await button('UNDO',wide).click();await button('NOTES',wide).click();
+  await mode('ADD',wide);await field('New line',wide).fill('Visit #work https://example.invalid/guide');await mode('ADD',wide);await field('New line',wide).press('Enter');
   await wide.getByRole('button',{name:'#work',exact:true}).click();await wide.getByRole('link',{name:'https://example.invalid/guide'}).waitFor();assert.equal(await wide.getByRole('link',{name:'https://example.invalid/guide'}).getAttribute('rel'),'noopener noreferrer');assert.ok(!requests.some(r=>r.url.includes('example.invalid')));
   await button('SHOW ALL LINES',wide).click();await button('UNDO',wide).click();
-  await more(wide);await button('ENCRYPTED EXPORT',wide).click();
+  await more(wide);await wide.getByText('Advanced',{exact:true}).click();await button('ENCRYPTED EXPORT',wide).click();
   await button('EDIT PLAIN TEXT',wide).click();await wide.getByRole('textbox',{name:'Entire note'}).fill('Raw edit one\nRaw edit two');await button('PREVIEW PLAIN TEXT EDIT',wide).click();assert.deepEqual(await lines(wide),['An older fact','A fresher fact']);await button('APPLY TEXT CHANGES',wide).click();assert.deepEqual(await lines(wide),['Raw edit one','Raw edit two']);await button('UNDO',wide).click();
   await wide.getByText('Find and replace',{exact:true}).click();await field('Find exact text',wide).fill('fact');await field('Replace with',wide).fill('idea');await button('PREVIEW REPLACEMENT',wide).click();await wide.getByText('REVIEW TEXT CHANGES',{exact:true}).waitFor();assert.deepEqual(await lines(wide),['An older fact','A fresher fact']);await button('APPLY TEXT CHANGES',wide).click();assert.deepEqual(await lines(wide),['An older idea','A fresher idea']);await button('UNDO',wide).click();
   await button('PROTECT BROWSER STORAGE',wide).click();await wide.getByText(/Browser storage is protected|browser did not grant|Storage protection is not available/i).waitFor();
@@ -122,11 +123,11 @@ try {
   await wide.getByLabel('Backup passphrase',{exact:true}).fill('wrong-passphrase');await button('DECRYPT FOR PREVIEW',wide).click();await wide.getByText(/Could not decrypt/).waitFor();
   await wide.getByLabel('Backup passphrase',{exact:true}).fill(pass);await button('DECRYPT FOR PREVIEW',wide).click();await wide.getByRole('region',{name:'Preview imported lines'}).waitFor();assert.deepEqual(await lines(wide),['An older fact','A fresher fact']);await button('CANCEL IMPORT',wide).click();
   await button('START OVER',wide).click();assert.equal(await button('PERMANENTLY RESET',wide).isEnabled(),false);await wide.getByLabel('Reset confirmation').fill('not it');assert.equal(await button('PERMANENTLY RESET',wide).isEnabled(),false);await button('CANCEL',wide).click();
-  await field('New line',wide).focus();await wide.keyboard.press('Alt+f');assert.equal(await field('Find in note',wide).evaluate(el=>document.activeElement===el),true);
+  await mode('ADD',wide);await field('New line',wide).focus();await wide.keyboard.press('Alt+f');assert.equal(await field('Find in note',wide).evaluate(el=>document.activeElement===el),true);
   const second=await desktop.newPage();await second.goto(url);await field('New line',second).fill('From the other tab');await field('New line',second).press('Enter');await button('From the other tab',wide).waitFor();await wide.getByText(/changed in another tab/).waitFor();
   await second.close();
   if(out){await wide.screenshot({path:`${out}/soup-notes-desktop.png`,fullPage:true,scale:'css'});await wide.emulateMedia({colorScheme:'dark'});await wide.screenshot({path:`${out}/soup-notes-dark.png`,fullPage:true,scale:'css'}); await ask('Where is the library card?',cold);await cold.locator('section[aria-labelledby=ask]').screenshot({path:`${out}/soup-notes-offline-answer.png`,scale:'css'});}
-  await more(cold);
+  await more(cold);await cold.getByText('Advanced',{exact:true}).click();
   await button('START OVER',cold).click();await cold.getByLabel('Reset confirmation').fill('RESET SOUP NOTES');
   await Promise.all([cold.waitForEvent('load'),button('PERMANENTLY RESET',cold).click()]);
   await button('TRY A SAMPLE NOTE',cold).waitFor();
