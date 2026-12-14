@@ -10,8 +10,19 @@ export default function CameraSync({note,complete,undo}:Props){
  const screen=useRef<HTMLDialogElement>(null);
  const video=useRef<HTMLVideoElement>(null), qr=useRef<HTMLCanvasElement>(null);
  const run=useRef<{stop:()=>void}|null>(null);
- const [active,setActive]=useState(false),[status,setStatus]=useState(''),[progress,setProgress]=useState({count:0,total:0,eta:0}),[rear,setRear]=useState(false),[preview,setPreview]=useState(false);
- useEffect(()=>{if(!active||!codeArea.current)return;const area=codeArea.current;const fit=()=>{const size=Math.floor(Math.min(area.clientWidth,area.clientHeight));setQrSize(size);};const observer=new ResizeObserver(fit);observer.observe(area);fit();return()=>observer.disconnect();},[active]);
+ const [active,setActive]=useState(false),[status,setStatus]=useState(''),[progress,setProgress]=useState({count:0,total:0,eta:0}),[rear,setRear]=useState(false),[preview,setPreview]=useState(false),[compact,setCompact]=useState(false);
+ useEffect(()=>{
+  const area=codeArea.current,panel=screen.current;if(!active||!area||!panel)return;
+  const viewport=window.visualViewport;
+  const fit=()=>{const width=Math.floor(Math.min(window.innerWidth,viewport?.width??Infinity));const height=Math.floor(Math.min(window.innerHeight,viewport?.height??Infinity));
+   panel.style.setProperty('--camera-vw',`${width}px`);panel.style.setProperty('--camera-vh',`${height}px`);
+   panel.style.setProperty('--camera-x',`${Math.max(0,viewport?.offsetLeft??0)}px`);panel.style.setProperty('--camera-y',`${Math.max(0,viewport?.offsetTop??0)}px`);
+   const size=Math.max(0,Math.floor(Math.min(area.clientWidth,width,area.clientHeight)-16));setQrSize(compact?Math.floor(size*.77):size);
+  };
+  const observer=new ResizeObserver(fit);observer.observe(area);fit();
+  window.addEventListener('resize',fit);viewport?.addEventListener('resize',fit);viewport?.addEventListener('scroll',fit);
+  return()=>{observer.disconnect();window.removeEventListener('resize',fit);viewport?.removeEventListener('resize',fit);viewport?.removeEventListener('scroll',fit);};
+ },[active,compact]);
  useEffect(()=>{const panel=screen.current;if(active&&!panel?.open)panel?.showModal();else if(!active&&panel?.open)panel.close();},[active]);
  useEffect(()=>{const hidden=()=>{if(document.hidden&&run.current){run.current.stop();setActive(false);setStatus('Camera Sync stopped when the app was hidden. Start again on both devices.');}};document.addEventListener('visibilitychange',hidden);return()=>{document.removeEventListener('visibilitychange',hidden);run.current?.stop();};},[]);
  async function start(){
@@ -79,7 +90,7 @@ export default function CameraSync({note,complete,undo}:Props){
   <div className="row wrap"><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>void start()}>START CAMERA SYNC</button><label><input type="checkbox" checked={rear} disabled={active} onChange={e=>setRear(e.target.checked)}/> Try rear camera</label></div>
   {!navigator.mediaDevices?.getUserMedia&&<p>Camera access is unavailable here. Use Sound or .txt instead.</p>}
   <dialog ref={screen} className="camera-full" aria-label="Camera Sync full screen" onCancel={e=>{e.preventDefault();run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>
-    <div className="camera-full-tools"><button className="secondary" onClick={()=>{run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>STOP CAMERA</button><button className="secondary" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{preview?'HIDE PREVIEW':'SHOW PREVIEW'}</button></div>
+    <div className="camera-full-tools"><button className="secondary" onClick={()=>{run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>STOP CAMERA</button><button className="secondary" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{preview?'HIDE PREVIEW':'SHOW PREVIEW'}</button><button className="secondary" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'LARGER QR':'SMALLER QR'}</button></div>
     <div className="camera-full-code" ref={codeArea}><div className="camera-qr-size" style={{width:qrSize,height:qrSize}}><canvas ref={qr} aria-label="Outgoing QR code"/></div><video className={preview?'camera-visible':'camera-hidden'} muted playsInline autoPlay ref={video} aria-label="Camera preview"/></div>
     <div className="camera-full-status"><progress aria-label="Camera sync progress" max={Math.max(progress.total,1)} value={progress.total?progress.count:undefined}/>
     <p className="meta" role="status">{status}{progress.total>0&&<> · {progress.count}/{progress.total} chunks{progress.eta>0?` · About ${progress.eta} sec incoming`:''}</>}</p></div>
