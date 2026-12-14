@@ -80,7 +80,7 @@ export default function CameraSync({note,complete,undo}:Props){
   {!navigator.mediaDevices?.getUserMedia&&<p>Camera access is unavailable here. Use Sound or .txt instead.</p>}
   <dialog ref={screen} className="camera-full" aria-label="Camera Sync full screen" onCancel={e=>{e.preventDefault();run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>
     <div className="camera-full-tools"><button className="secondary" onClick={()=>{run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>STOP CAMERA</button><button className="secondary" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{preview?'HIDE PREVIEW':'SHOW PREVIEW'}</button></div>
-    <div className="camera-full-code" ref={codeArea}><canvas ref={qr} aria-label="Outgoing QR code" style={{width:qrSize,height:qrSize}}/><video className={preview?'camera-visible':'camera-hidden'} muted playsInline autoPlay ref={video} aria-label="Camera preview"/></div>
+    <div className="camera-full-code" ref={codeArea}><div className="camera-qr-size" style={{width:qrSize,height:qrSize}}><canvas ref={qr} aria-label="Outgoing QR code"/></div><video className={preview?'camera-visible':'camera-hidden'} muted playsInline autoPlay ref={video} aria-label="Camera preview"/></div>
     <div className="camera-full-status"><progress aria-label="Camera sync progress" max={Math.max(progress.total,1)} value={progress.total?progress.count:undefined}/>
     <p className="meta" role="status">{status}{progress.total>0&&<> · {progress.count}/{progress.total} chunks{progress.eta>0?` · About ${progress.eta} sec incoming`:''}</>}</p></div>
   </dialog>
