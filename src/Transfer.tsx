@@ -4,12 +4,13 @@ import { testPing,syncSound } from './sound';
 import {clearSoundCheckpoint,loadSoundCheckpoint,noteFingerprint,resumeLifetime,saveSoundCheckpoint,type SoundCheckpoint} from './sound-checkpoint';
 import { pairedChunkBytes as chunkBytes } from './sound-protocol';
 
+const ColourSync=lazy(()=>import('./ColourSync'));
 const CameraSync=lazy(()=>import('./CameraSync'));
 
 export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:string;undoSync:()=>boolean;preview:(text:string)=>void;receiveComplete:(text:string)=>string;download:()=>void}) {
-  const [mode,setMode]=useState<'sound'|'camera'|'mixed'>('sound');
+  const [mode,setMode]=useState<'sound'|'camera'|'mixed'|'colour'>('sound');
   const camera=mode!=='sound';
-  function changeMode(next:'sound'|'camera'|'mixed'){if(current.current){current.current.stop();current.current=null;setActive(false);setStatus('Sound paused.');}setMode(next);}
+  function changeMode(next:'sound'|'camera'|'mixed'|'colour'){if(current.current){current.current.stop();current.current=null;setActive(false);setStatus('Sound paused.');}setMode(next);}
   const [saved,setSaved]=useState(loadSoundCheckpoint);
   const [offerAudible,setOfferAudible]=useState(false);
   const [status,setStatus]=useState('');
@@ -69,8 +70,8 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     <details><summary>Text and QR</summary><div className="row wrap small"><button className="secondary" disabled={!note} onClick={()=>void share()}>SHARE .TXT</button><button className="secondary" disabled={!note || bytes>600} onClick={()=>{if(qr?.note===note){setQr(null);return;}void QRCode.toDataURL(note,{errorCorrectionLevel:'M',width:300,margin:4}).then(url=>setQr({note,url})).catch(()=>setStatus('Could not make a QR code. Use Share .txt instead.'));}}>{qr?.note===note?'HIDE QR':'SHOW QR'}</button></div>
     {qr?.note===note && <figure><img src={qr.url} width="300" height="300" alt="QR code containing the note as plain text"/><figcaption>Scan with a reader that supports plain-text QR, then paste the text on the other device. Anyone who scans it can read the note.</figcaption></figure>}
     <label>PASTE FROM ANOTHER DEVICE<textarea aria-label="Paste transferred note" value={paste} onChange={e=>setPaste(e.target.value)} maxLength={120000} spellCheck={false} autoComplete="off"/></label><button className="secondary" disabled={!paste.trim()} onClick={()=>preview(paste)}>PREVIEW PASTED NOTE</button></details>
-    <div className="row wrap">{(['sound','camera','mixed'] as const).map(option=><button key={option} className="secondary" aria-pressed={mode===option} onClick={()=>changeMode(option)}>{option.toUpperCase()}</button>)}</div>
-    {camera?<Suspense fallback={<p>Opening camera tools…</p>}><CameraSync key={mode} mixed={mode==='mixed'} note={note} complete={receiveComplete} undo={undoSync}/></Suspense>:<>
+    <div className="row wrap">{(['sound','camera','mixed','colour'] as const).map(option=><button key={option} className="secondary" aria-pressed={mode===option} onClick={()=>changeMode(option)}>{option.toUpperCase()}</button>)}</div>
+    {camera?<Suspense fallback={<p>Opening camera tools…</p>}>{mode==='colour'?<ColourSync note={note} complete={receiveComplete} undo={undoSync}/>:<CameraSync key={mode} mixed={mode==='mixed'} note={note} complete={receiveComplete} undo={undoSync}/>}</Suspense>:<>
     <details open onToggle={e=>{if(!e.currentTarget.open && current.current){current.current.stop();current.current=null;setActive(false);setStatus('Sound paused. Resume Sync to reconnect.');}}}><summary>Sound</summary><p>Put the devices close together and press Sync on both. Use the latest version on both devices. Each takes a turn sending. Short audible tones pair and confirm. Quiet tones carry your note. If chunks are missed, this sync can switch to audible. The next sync starts quiet again. Tones start soft and get louder only if a retry is needed. Sound is unencrypted.</p>
     <div className="row wrap"><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>both()}>SYNC BOTH DEVICES</button>{saved&&!active&&<><button onClick={()=>{const checkpoint=loadSoundCheckpoint();if(checkpoint?.quiet)both(false,checkpoint);else if(checkpoint){discard();setStatus('That audible-only attempt ended. Start a new Sync on both devices.');}else{discard();setStatus('Saved progress expired. Start a new sync.');}}}>RESUME SYNC</button><button className="secondary" onClick={()=>{discard();setStatus('Saved sync discarded. No changes made.');}}>DISCARD PROGRESS</button></>}{active&&<button className="secondary" onClick={stop}>CANCEL SOUND</button>}</div>
     {active&&<section aria-label="Overall sync progress" className="sync-live">
