@@ -5,9 +5,10 @@ import QRCode from 'qrcode';
 import {visualFrames,visualId,VisualReceive} from './visual-protocol';
 import {packSoundNote,unpackSoundNote} from './sound-compression';
 import {verifyCode} from './sync-verify';
+import {colourQREncode,drawColourQR} from './colour-qr';
 
-type Props={note:string;complete:(text:string)=>string;undo:()=>boolean;mixed?:boolean;grid?:boolean;turns?:boolean};
-export default function CameraSync({note,complete,undo,mixed=false,grid=false,turns=false}:Props){
+type Props={note:string;complete:(text:string)=>string;undo:()=>boolean;mixed?:boolean;grid?:boolean;turns?:boolean;colour?:boolean};
+export default function CameraSync({note,complete,undo,mixed=false,grid=false,turns=false,colour=false}:Props){
  const codeArea=useRef<HTMLDivElement>(null);
  const [qrSize,setQrSize]=useState(0);
  const screen=useRef<HTMLDialogElement>(null);
@@ -79,7 +80,10 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
    const single=qrScanner(),multiple=grid?qrGridScanner():undefined;let reading=false;
    let width:gridSize=grid?4:1,lastReport=0,requested=-1,reportAt=performance.now();
    type gridSize=1|2|4;
-   function draw(target:HTMLCanvasElement,raw:string){void QRCode.toCanvas(target,raw,{width:576,margin:4,errorCorrectionLevel:'M'}).catch(()=>fail('Could not show a QR. Use Sound or .txt instead.'));}
+   function draw(target:HTMLCanvasElement,raw:string,raw2?:string){
+    if(raw2){const layered=colourQREncode(raw,raw2);if(layered){drawColourQR(target,layered);return;}}
+    void QRCode.toCanvas(target,raw,{width:576,margin:4,errorCorrectionLevel:'M'}).catch(()=>fail('Could not show a QR. Use Sound or .txt instead.'));
+   }
    const show=()=>{
     if(closed)return;
     const ack=incomingText!==undefined&&peer?`SQ1A|${id}|${peer}|${incomingDigest}`:'';
@@ -90,9 +94,9 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
     const control=vcode&&tick%2===0?vcode:!paired||tick%9===0?(mixed?helloBase:tickHello(tick)):ack&&(peerAck||tick%3===0)?ack:grid&&(onReceiveTurn||tick%5===0)?`SQ2P|${id}|${peer}|${incoming.count}|${incoming.firstMissing()}|${incoming.mask()}`:'';
     tick++;
     const count=control||outgoing.frames.length===1?1:width===4&&outgoing.frames.length>=4?4:width>=2?2:1;
-    if(count===1){if(canvas.parentElement)canvas.parentElement.dataset.layout='single';draw(canvas,control||outgoing.frames[requested>=0&&tick%2===0?requested:pos++%outgoing.frames.length]);return;}
+    if(count===1){if(canvas.parentElement)canvas.parentElement.dataset.layout='single';if(control){draw(canvas,control);return;}if(colour&&requested<0){draw(canvas,outgoing.frames[pos++%outgoing.frames.length],outgoing.frames[pos++%outgoing.frames.length]);return;}draw(canvas,outgoing.frames[requested>=0&&tick%2===0?requested:pos++%outgoing.frames.length]);return;}
     if(canvas.parentElement)canvas.parentElement.dataset.layout=String(count);
-    for(let i=0;i<count;i++){const tile=tiles.current[i];if(tile)draw(tile,outgoing.frames[pos++%outgoing.frames.length]);}
+    for(let i=0;i<count;i++){const tile=tiles.current[i];if(tile)draw(tile,outgoing.frames[pos++%outgoing.frames.length],colour?outgoing.frames[pos++%outgoing.frames.length]:undefined);}
 
    };
    function finish(){
@@ -144,7 +148,7 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
    };
    scan=window.setInterval(async()=>{
     if(closed||reading||view.readyState<2||!view.videoWidth)return;
-    reading=true;try{const r=multiple?await multiple(view):await single(view).then(x=>({...x,codes:x.found?[x.found]:[]}));if(closed)return;
+    reading=true;try{const r=multiple?await multiple(view):await single(view).then(x=>({...x,codes:[x.found,x.extra].filter((c):c is string=>!!c)}));if(closed)return;
      guide(r.codes.length>0,(r as {position?:{x:number;y:number;size:number}}).position);
      for(const code of r.codes)await accept(code);
      if(r.codes.length||r.frame%3===1)setScanInfo(`${r.frame} frames · ${r.method} · ${r.codes.length?r.codes.length+' QR read this frame':'no readable QR yet'}`);
@@ -159,7 +163,7 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
   }catch{fail('Could not open the camera. Check site camera permission, or use Sound or .txt.');}
  }
  return <section className="camera-sync" aria-label="Camera sync">
-  <p>{turns?'Choose Show First on one device and Scan First on the other. Keep cameras aimed at each other for short receipt and repair codes. Only one device displays note data at a time. The roles switch automatically once the first note verifies.':grid?'Select Camera ×4 on both devices and aim at the whole grid. It falls back to fewer codes when the other device stops making progress. Smaller codes may scan worse on phones.':mixed?'Choose Mixed on both devices. Camera and sound run in parallel; the first complete transfer merges once. Both camera and microphone permissions may be requested.':'On both devices, open Camera Sync and point each camera at the other screen.'} The QR changes in place; the screen does not flash. Anyone nearby who scans or records a transfer could read the note.</p>
+  <p>{colour?'Colour Boost packs two chunks into each code using coloured squares. The plain black-and-white reading still works, so older versions can scan it at half speed.':turns?'Choose Show First on one device and Scan First on the other. Keep cameras aimed at each other for short receipt and repair codes. Only one device displays note data at a time. The roles switch automatically once the first note verifies.':grid?'Select Camera ×4 on both devices and aim at the whole grid. It falls back to fewer codes when the other device stops making progress. Smaller codes may scan worse on phones.':mixed?'Choose Mixed on both devices. Camera and sound run in parallel; the first complete transfer merges once. Both camera and microphone permissions may be requested.':'On both devices, open Camera Sync and point each camera at the other screen.'} The QR changes in place; the screen does not flash. Anyone nearby who scans or records a transfer could read the note.</p>
   <div className="row wrap">{turns?<><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>void start('first')}>SHOW FIRST</button><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>void start('second')}>SCAN FIRST</button></>:<button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>void start()}>{mixed?'START MIXED SYNC':'START CAMERA SYNC'}</button>}<label><input type="checkbox" checked={rear} disabled={active} onChange={e=>setRear(e.target.checked)}/> Try rear camera</label></div>
   {!mixed&&!turns&&hasPair&&<label><input type="checkbox" checked={same} disabled={active} onChange={e=>setSame(e.target.checked)}/> Same device as last time? Try sending only new lines.</label>}
   {!navigator.mediaDevices?.getUserMedia&&<p>Camera access is unavailable here. Use Sound or .txt instead.</p>}

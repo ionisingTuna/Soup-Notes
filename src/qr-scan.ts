@@ -1,4 +1,5 @@
 import jsQR from 'jsqr';
+import {colourQRDecode} from './colour-qr';
 type NativeDetector={detect:(image:HTMLCanvasElement)=>Promise<Array<{rawValue?:string}>>};
 export function qrScanner(){
  const Native=(globalThis as typeof globalThis & {BarcodeDetector?:new(o:{formats:string[]})=>NativeDetector}).BarcodeDetector;
@@ -17,7 +18,8 @@ export function qrScanner(){
   const found=read?.data;
   const loc=read?.location;
   const position=loc?{x:(loc.topLeftCorner.x+loc.bottomRightCorner.x)/2/canvas.width,y:(loc.topLeftCorner.y+loc.bottomRightCorner.y)/2/canvas.height,size:Math.hypot(loc.bottomRightCorner.x-loc.topLeftCorner.x,loc.bottomRightCorner.y-loc.topLeftCorner.y)/Math.hypot(canvas.width,canvas.height)}:undefined;
-  return {frame,method:'jsQR',found,position};
+  const extra=found?colourQRDecode(canvas):undefined;
+  return {frame,method:'jsQR',found,position,extra};
  };
 }
 
@@ -30,11 +32,11 @@ export function qrGridScanner(){
   const tile=(l:number,t:number,s:number)=>{
    const dim=Math.max(1,Math.round(Math.min(580,s)));canvas.width=dim;canvas.height=dim;
    ctx.drawImage(video,l,t,s,s,0,0,dim,dim);const img=ctx.getImageData(0,0,dim,dim);
-   const code=jsQR(img.data,dim,dim,{inversionAttempts:'dontInvert'})?.data;if(code)found.add(code);
+   const code=jsQR(img.data,dim,dim,{inversionAttempts:'dontInvert'})?.data;if(code){found.add(code);const extra=colourQRDecode(canvas);if(extra)found.add(extra);}
   };
   for(let i=0;i<4;i++)tile(x+(i%2)*side*.46,y+Math.floor(i/2)*side*.46,side*.54);
   if(found.size<2){tile(x,y+side*.23,side*.54);tile(x+side*.46,y+side*.23,side*.54);}
-  if(!found.size||frame%4===0){const code=(await single(video)).found;if(code)found.add(code);}
+  if(!found.size||frame%4===0){const one=await single(video);if(one.found){found.add(one.found);if(one.extra)found.add(one.extra);}}
   return {frame,method:'jsQR grid',codes:[...found]};
  };
 }
