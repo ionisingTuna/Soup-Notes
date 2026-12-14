@@ -1,3 +1,4 @@
+import { AiError, describeFailure } from './ai-errors';
 import { useEffect, useRef, useState } from 'react';
 import { BackupTools } from './BackupTools';
 import { LineContent,NoteTools } from './note-tools';
@@ -36,7 +37,7 @@ export default function App() {
   const [tasksOnly, setTasksOnly] = useState(false);
   const [editing, setEditing] = useState<{ id: string; text: string; date?: string } | null>(null);
   const [size, setSize] = useState(() => setting('soup-text-size') ?? 'normal');
-  const [setup, setSetup] = useState(() => setting('soup-ai-ready-v2') === 'yes');
+  const [setup, setSetup] = useState(() => setting('soup-ai-ready-v3') === 'yes');
   const [shell, setShell] = useState(() => !!navigator.serviceWorker?.controller);
   const [ai, setAi] = useState<AiStatus>({ kind: 'idle' });
   const [busy, setBusy] = useState(false);
@@ -217,12 +218,12 @@ export default function App() {
     const lines = mode==='setup' ? [] : data.lines.filter(line=>!line.archiveDivider && (mode!=='ask'||!scope||!data.lines.some(l=>l.id===scope)||line.id===scope));
     const cacheKey=JSON.stringify([scope,q]);
     setBusy(true); setAnswer(null); setFromAnswer(''); setNotice('');
-    if (mode === 'setup') setAi({ kind:'loading', loaded:0, total:EXPECTED_DOWNLOAD_BYTES });
+    if (mode === 'setup') {setAi({ kind:'loading', loaded:0, total:EXPECTED_DOWNLOAD_BYTES }); void navigator.storage?.persist?.().catch(()=>{});}
     try {
       const result = mode==='ask' && answerCache.current.has(cacheKey) ? answerCache.current.get(cacheKey)! : await runAi(status => { if (job.current === id) setAi(status); }, {mode, question: q, lines: lines.map(line => ({id:line.id,text:plainLine(line)}))});
       if (job.current !== id) return;
       setAi({kind:'ready'});
-      if (mode === 'setup') { void navigator.storage?.persist?.().catch(()=>{}); setSetup(true); setSetting('soup-ai-ready-v2','yes'); }
+      if (mode === 'setup') { setSetup(true); setSetting('soup-ai-ready-v3','yes'); }
       if (started !== version.current) return;
       if (result?.kind === 'suggestions') {setSuggestions(result.questions); if(!result.questions.length) setNotice('No reliable suggested questions found in these lines yet.');}
       else if (result) {
@@ -234,9 +235,9 @@ export default function App() {
           setAnswerLog(old=>[{q,body:answerText(result)},...old].slice(0,5));
         }
       }
-    } catch {
+    } catch (error) {
       if (job.current !== id) return;
-      setAi({ kind:'error', message: navigator.onLine ? 'Local AI could not start or save its files. Free browser space or retry on Wi-Fi. Your note still works.' : 'Saved AI files are unavailable offline. Reconnect and run setup again.' });
+      setAi({ kind:'error', message: describeFailure(error instanceof AiError ? error.failure : {code:'answer'}, navigator.onLine) });
     } finally {
       if (job.current === id) { inFlight.current = false; setBusy(false); }
     }
@@ -314,8 +315,9 @@ export default function App() {
   }
   async function reset(){
     cancel();
-    await caches.delete('soup-ai-assets-v2');
+    await Promise.all(['soup-ai-assets-v2','soup-ai-assets-v3'].map(name=>caches.delete(name)));
     localStorage.removeItem('soup-ai-ready-v2');
+    localStorage.removeItem('soup-ai-ready-v3');
     localStorage.removeItem(key);
     resetSignal.current?.postMessage('reset');
     location.reload();

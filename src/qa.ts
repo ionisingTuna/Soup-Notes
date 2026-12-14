@@ -1,3 +1,5 @@
+import { files, models, modelUrl, type Model } from './model-assets.mjs';
+import { AiError, storageFailure } from './ai-errors';
 export type AiStatus = { kind:'idle' } | {kind:'loading';loaded:number;total:number} | {kind:'ready'} | {kind:'error';message:string};
 export type Source = { id:string; text:string };
 export type AnswerResult = { kind:'ok'; answer:string; sources:Source[] } | {kind:'conflict'; sources:Source[]} | {kind:'low'} | {kind:'empty'};
@@ -5,42 +7,49 @@ export type AiRequest = {mode:'setup'|'ask'|'suggest'; question:string; lines:So
 export type AiResult = AnswerResult | {kind:'suggestions';questions:string[]} | null;
 
 type Transformers = typeof import('@huggingface/transformers');
-const models = [
-  { id: 'Xenova/all-MiniLM-L6-v2', rev: '751bff37182d3f1213fa05d7196b954e230abad9', sizes: [650,366,711661,22972370] },
-  { id: 'Xenova/distilbert-base-cased-distilled-squad', rev:'bdbb0a5e9c617c3c7ea9f3cbaf2be3ad871bcd7d', sizes: [569,321,668923,65811627] },
-] as const;
-const files = ['config.json','tokenizer_config.json','tokenizer.json','onnx/model_quantized.onnx'];
 const runtime = [ ['ort/ort-wasm-simd-threaded.mjs',24381], ['ort/ort-wasm-simd-threaded.wasm',14264838] ] as const;
 const root = () => new URL('../', self.location.href);
-const modelUrl = (model: typeof models[number], file:string) => `https://huggingface.co/${model.id}/resolve/${model.rev}/${file}`;
-const cacheKey = (model: typeof models[number], file:string) => new URL(`offline-model/${model.rev}/${file}`,root()).href;
-export const EXPECTED_DOWNLOAD_BYTES = models.reduce((sum,m)=>sum + m.sizes.reduce<number>((a,b)=>a+b,0),0) + runtime.reduce((sum,r)=>sum+r[1],0);
-const cacheName = 'soup-ai-assets-v2';
+const cacheKey = (model: Model, file:string) => new URL(`offline-model/${model.rev}/${file}`,root()).href;
+export const EXPECTED_DOWNLOAD_BYTES = models.reduce((sum,m)=>sum + [...m.sizes,...m.chunks].reduce<number>((a,b)=>a+b,0),0) + runtime.reduce((sum,r)=>sum+r[1],0);
+const cacheName = 'soup-ai-assets-v3';
 const downloads = () => [
-  ...runtime.map(([path,size]) => ({ key:new URL(path,root()).href,url:new URL(path,root()).href,size })),
-  ...models.flatMap(model => files.map((file,i) => ({key:cacheKey(model,file),url:modelUrl(model,file),size:model.sizes[i]}))),
+  ...runtime.map(([path,size]) => ({ key:new URL(path,root()).href,url:new URL(path,root()).href,size, name:path.endsWith('.wasm')?'app WASM runtime':'app runtime module' })),
+  ...models.flatMap((model,i) => {
+    const name=i===0 ? 'retrieval model' : 'answer model';
+    return [
+      ...files.slice(0,3).map((file,j)=>({key:cacheKey(model,file),url:new URL(`models/${model.dir}/${file}`,root()).href,size:model.sizes[j],name})),
+      ...model.chunks.map((size,j)=>{const url=new URL(`models/${model.dir}/model_quantized.part${j}`,root()).href;return {key:url,url,size,name};}),
+    ];
+  }),
 ];
 
 async function prepareCache(install:boolean, progress:(status:AiStatus)=>void) {
-  const cache = await caches.open(cacheName);
+  const cache = await caches.open(cacheName).catch(error => { throw storageFailure(error); });
   let done = 0;
   for (const asset of downloads()) {
-    if (!(await cache.match(asset.key))) {
-      if (!install) throw new Error('Missing cached AI file');
-      const response = await fetch(asset.url,{cache:'no-store',credentials:'omit'});
-      if (!response.ok || !response.body || response.status !== 200) throw new Error('Download failed');
-      let count = 0;
+    const {name} = asset;
+    if (!(await cache.match(asset.key).catch(error => { throw storageFailure(error, name); }))) {
+      if (!install) throw new AiError({code:'setup-offline',asset:name});
+      const response = await fetch(asset.url,{cache:'no-store',credentials:'omit'}).catch(() => { throw new AiError({code:'download-network',asset:name}); });
+      if (!response.ok || !response.body || response.status !== 200) throw new AiError({code:'download-http',asset:name,status:response.status});
+      if (/text\/html/i.test(response.headers.get('content-type')??'')) throw new AiError({code:'asset-content',asset:name});
+      let count = 0, mismatch=false;
+      let reported=0;
       const stream = response.body.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({
         transform(chunk,controller) {
           count += chunk.byteLength;
-          if (count > asset.size) throw new Error('Unexpected asset length');
-          progress({kind:'loading',loaded:done+count,total:EXPECTED_DOWNLOAD_BYTES});
+          if (count > asset.size) {mismatch=true;throw new Error('Unexpected asset length');}
+          if(count-reported>=256*1024){reported=count;progress({kind:'loading',loaded:done+count,total:EXPECTED_DOWNLOAD_BYTES});}
           controller.enqueue(chunk);
         },
-        flush() { if (count !== asset.size) throw new Error('Incomplete asset'); },
+        flush() { if (count !== asset.size) {mismatch=true;throw new Error('Incomplete asset');} },
       }));
-      await cache.put(asset.key,new Response(stream,{headers:{'Content-Length':String(asset.size),'Content-Type': response.headers.get('Content-Type') ?? 'application/octet-stream'}}));
-      if (!(await cache.match(asset.key))) throw new Error('Unable to save AI asset');
+      await cache.put(asset.key,new Response(stream,{headers:{'Content-Length':String(asset.size),'Content-Type': response.headers.get('Content-Type') ?? 'application/octet-stream'}})).catch(error=>{
+        if(mismatch)throw new AiError({code:'asset-content',asset:name});
+        if(error instanceof Error && error.name==='TypeError')throw new AiError({code:'download-network',asset:name});
+        throw storageFailure(error,name);
+      });
+      if (!(await cache.match(asset.key))) throw new AiError({code:'storage-unavailable',asset:name});
     }
     done += asset.size;
     if (install) progress({kind:'loading',loaded:done,total:EXPECTED_DOWNLOAD_BYTES});
@@ -59,11 +68,21 @@ async function ensureModels(install:boolean, progress:(status:AiStatus)=>void) {
   // the four pinned files per model and the two locally cached runtime assets.
   env.allowLocalModels = false;
   env.useBrowserCache = false;
-  const routes = new Map(models.flatMap(model=>files.flatMap(file=>[[modelUrl(model,file),cacheKey(model,file)],[modelUrl(model,file).replace(model.rev,'main'),cacheKey(model,file)]])));
-  env.fetch = async input => {
-    const key = routes.get(typeof input === 'string' ? input : String(input));
-    if (!key) return new Response(null,{status:404});
-    return (await cache.match(key)) ?? new Response(null,{status:404});
+  const routes=new Map(models.flatMap(model=>files.flatMap(file=>[[modelUrl(model,file),{model,file}],[modelUrl(model,file).replace(model.rev,'main'),{model,file}]] as const)));
+  env.fetch=async input=>{
+    const entry=routes.get(typeof input==='string'?input:String(input));
+    if(!entry)return new Response(null,{status:404});
+    const {model,file}=entry;
+    if(file!==files[3])return (await cache.match(cacheKey(model,file)))??new Response(null,{status:404});
+    const parts=await Promise.all(model.chunks.map((_,i)=>cache.match(new URL(`models/${model.dir}/model_quantized.part${i}`,root()))));
+    if(parts.some(part=>!part?.body))return new Response(null,{status:404});
+    let index=0;
+    let reader:ReadableStreamDefaultReader<Uint8Array>|undefined;
+    const stream=new ReadableStream<Uint8Array>({async pull(controller){
+      while(index<parts.length){reader??=parts[index]!.body!.getReader();const {done,value}=await reader.read();if(!done){controller.enqueue(value);return;}reader.releaseLock();reader=undefined;index++;}
+      controller.close();
+    },cancel(){return reader?.cancel();}});
+    return new Response(stream,{headers:{'Content-Type':'application/octet-stream','Content-Length':String(model.chunks.reduce((a,b)=>a+b,0))}});
   };
   const wasm = env.backends.onnx.wasm;
   if (!wasm) throw new Error('WASM is not supported');
@@ -155,7 +174,7 @@ async function suggest(lines:Source[]):Promise<AiResult> {
   return {kind:'suggestions', questions};
 }
 export async function runLocal(request: AiRequest,onStatus:(status:AiStatus)=>void):Promise<AiResult> {
-  await ensureModels(request.mode==='setup',onStatus);
+  try {await ensureModels(request.mode==='setup',onStatus);} catch(error){if(error instanceof AiError)throw error;throw new AiError({code:'runtime'});}
   if(request.mode==='ask') return questionAnswer(request.question,request.lines);
   if(request.mode==='suggest') return suggest(request.lines);
   return null;

@@ -1,0 +1,15 @@
+Soup Notes offline models, pinned sources and modification notices
+
+Retrieval: Xenova/all-MiniLM-L6-v2, Apache License 2.0.
+Conversion: https://huggingface.co/Xenova/all-MiniLM-L6-v2/tree/751bff37182d3f1213fa05d7196b954e230abad9
+Base: https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
+The original ONNX bytes are not modified; the transport filename has changed.
+
+Question answering: philschmid/distilbert-onnx, Apache License 2.0.
+ONNX source: https://huggingface.co/philschmid/distilbert-onnx/tree/9cd9a5a367563495609c78c9ad56147810278a90
+Original checkpoints and accompanying tokenizer/config: https://huggingface.co/distilbert/distilbert-base-cased-distilled-squad/tree/564e9b582944a57a3e586bbb98fd6f0a4118db7f
+Original model: DistilBERT base cased distilled for SQuAD 1.1, Hugging Face; cite Victor Sanh, Lysandre Debut, Julien Chaumond, Thomas Wolf (2019), https://arxiv.org/abs/1910.01108 .
+Changes by Soup Notes: ONNX Runtime 1.23.2 dynamic signed-int8 quantization of MatMul/Gather (ONNX 1.20.1), then split the compiled graph into byte-exact transport chunks to respect hosting limits. No training changes.
+Source ONNX SHA-256: 6fdcb418daa489b890ce39df16a5cf6755e4026845ac09e1c35bfcd6a2c1f5d4
+Reconstructed quantized ONNX SHA-256: 3bef397055212f96f89789c57fbd24dda360343fde01820c988e0f2d964f2cc9
+Both use qa-apache-2.0.txt in this directory.

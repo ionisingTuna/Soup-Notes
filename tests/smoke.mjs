@@ -77,6 +77,7 @@ try {
   assert.equal(await readFile(await (await downloading).path(),'utf8'),[a,b,c].join('\n'));
   await field('New line',cold).fill('Added entirely offline.');await field('New line',cold).press('Enter');await cold.reload();assert.equal((await lines(cold)).at(-1),'Added entirely offline.');
   assert.ok(requests.slice(requestCutoff).every(r=>r.url.startsWith(new URL(url).origin) || r.url.startsWith('blob:')));
+  assert.ok(requests.every(r=>r.url.startsWith(new URL(url).origin) || r.url.startsWith('blob:')), 'unexpected cross-origin request');
   assert.ok(requests.every(r=>r.method==='GET' && r.body===null && !decodeURIComponent(r.url).includes('Email Sam')));
   const desktop=await browser.newContext({viewport:{width:1200,height:970},permissions:['clipboard-read','clipboard-write']});
   const wide=await desktop.newPage();await wide.goto(url);
@@ -110,7 +111,7 @@ try {
   await Promise.all([cold.waitForEvent('load'),button('PERMANENTLY RESET',cold).click()]);
   await button('TRY A SAMPLE NOTE',cold).waitFor();
   assert.deepEqual(await lines(cold),[]);
-  assert.equal(await cold.evaluate(()=>caches.has('soup-ai-assets-v2')),false);
-  assert.equal(await cold.evaluate(()=>localStorage.getItem('soup-ai-ready-v2')),null);
+  assert.equal(await cold.evaluate(()=>caches.has('soup-ai-assets-v3')),false);
+  assert.equal(await cold.evaluate(()=>localStorage.getItem('soup-ai-ready-v3')),null);
   console.log('PASS: editor, setup/error/retry/cancel, genuine AI, conflict, sort, PWA cold offline reload, privacy and export');
 } finally { await browser.close(); }

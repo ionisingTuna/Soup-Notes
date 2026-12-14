@@ -1,3 +1,4 @@
+import { AiError } from './ai-errors';
 import { runLocal, type AiRequest } from './qa';
 self.addEventListener('message', async ({data}:MessageEvent<AiRequest>) => {
   try {
@@ -5,6 +6,6 @@ self.addEventListener('message', async ({data}:MessageEvent<AiRequest>) => {
     self.postMessage({done:true,result});
   } catch (error) {
     // Do not log private input or provider response bodies.
-    self.postMessage({done:false,diagnostic:error instanceof Error ? error.name : 'Error'});
+    self.postMessage({done:false,failure:error instanceof AiError ? error.failure : {code:'answer'}});
   }
 });
