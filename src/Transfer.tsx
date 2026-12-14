@@ -12,7 +12,6 @@ const CameraSync=lazy(()=>import('./CameraSync'));
 
 export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:string;undoSync:()=>boolean;preview:(text:string)=>void;receiveComplete:(text:string)=>string;download:()=>void}) {
   const [mode,setMode]=useState<'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'>('sound');
-  const camera=mode!=='sound';
   function changeMode(next:'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'){if(current.current){current.current.stop();current.current=null;setActive(false);setStatus('Sound paused.');}setMode(next);}
   const [saved,setSaved]=useState(loadSoundCheckpoint);
   const [offerAudible,setOfferAudible]=useState(false);
@@ -79,29 +78,42 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     if(!navigator.share || !navigator.canShare?.({files:[file]})){download();setStatus('Share sheet unavailable. Downloaded the text file instead.');return;}
     try {await navigator.share({files:[file],title:'Soup Notes'});}catch(e){if(!(e instanceof Error && e.name==='AbortError'))setStatus('Could not share. Download the text file instead.');}
   }
-  return <section className="transfer no-print" aria-labelledby="transfer"><h2 id="transfer">SYNC NOTES</h2>
-    <p className="meta">Sound Sync adds new lines and skips duplicates. It never deletes yours. Conflicting to-dos need review. No background sync.</p>
-    <details><summary>Text and QR</summary><div className="row wrap small"><button className="secondary" disabled={!note} onClick={()=>void share()}>SHARE .TXT</button><button className="secondary" disabled={!note || bytes>600} onClick={()=>{if(qr?.note===note){setQr(null);return;}void QRCode.toDataURL(note,{errorCorrectionLevel:'M',width:300,margin:4}).then(url=>setQr({note,url})).catch(()=>setStatus('Could not make a QR code. Use Share .txt instead.'));}}>{qr?.note===note?'HIDE QR':'SHOW QR'}</button></div>
+  const modesRow=<div className="row wrap">{(['sound','camera','mixed','colour','wifi','grid','turns','cqr'] as const).map(option=><button key={option} className="secondary" aria-pressed={mode===option} onClick={()=>changeMode(option)}>{option==='wifi'?'WI-FI':option==='grid'?'CAMERA ×4':option==='turns'?'TAKE TURNS':option==='cqr'?'COLOUR+':option.toUpperCase()}</button>)}</div>;
+  const statusLine=status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undoSync()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>;
+  const textAndQr=<details><summary>Text and QR</summary><div className="row wrap small"><button className="secondary" disabled={!note} onClick={()=>void share()}>SHARE .TXT</button><button className="secondary" disabled={!note || bytes>600} onClick={()=>{if(qr?.note===note){setQr(null);return;}void QRCode.toDataURL(note,{errorCorrectionLevel:'M',width:300,margin:4}).then(url=>setQr({note,url})).catch(()=>setStatus('Could not make a QR code. Use Share .txt instead.'));}}>{qr?.note===note?'HIDE QR':'SHOW QR'}</button></div>
     {qr?.note===note && <figure><img src={qr.url} width="300" height="300" alt="QR code containing the note as plain text"/><figcaption>Scan with a reader that supports plain-text QR, then paste the text on the other device. Anyone who scans it can read the note.</figcaption></figure>}
-    <label>PASTE FROM ANOTHER DEVICE<textarea aria-label="Paste transferred note" value={paste} onChange={e=>setPaste(e.target.value)} maxLength={120000} spellCheck={false} autoComplete="off"/></label><button className="secondary" disabled={!paste.trim()} onClick={()=>preview(paste)}>PREVIEW PASTED NOTE</button></details>
-    <div className="row wrap">{(['sound','camera','mixed','colour','wifi','grid','turns','cqr'] as const).map(option=><button key={option} className="secondary" aria-pressed={mode===option} onClick={()=>changeMode(option)}>{option==='wifi'?'WI-FI':option==='grid'?'CAMERA ×4':option==='turns'?'TAKE TURNS':option==='cqr'?'COLOUR+':option.toUpperCase()}</button>)}</div>
-    {camera?<Suspense fallback={<p>Opening camera tools…</p>}>{mode==='wifi'?<LanSync note={note} complete={receiveComplete} undo={undoSync}/>:mode==='colour'?<ColourSync note={note} complete={receiveComplete} undo={undoSync}/>:<CameraSync key={mode} grid={mode==='grid'||mode==='turns'} turns={mode==='turns'} colour={mode==='cqr'} mixed={mode==='mixed'} note={note} complete={receiveComplete} undo={undoSync}/>}</Suspense>:<>
-    <details open onToggle={e=>{if(!e.currentTarget.open && current.current){current.current.stop();current.current=null;setActive(false);setStatus('Sound paused. Resume Sync to reconnect.');}}}><summary>Sound</summary><p>Put the devices close together and press Sync on both. Use the latest version on both devices. Each takes a turn sending. The app tries quiet high tones first and steps down to mid, then audible, on its own until the other device hears it. It remembers the band that worked for next time. Tones start soft and get louder only if a retry is needed. Sound is unencrypted.</p>
-    <div className="row wrap"><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>both()}>SYNC BOTH DEVICES</button>{saved&&!active&&<><button onClick={()=>{const checkpoint=loadSoundCheckpoint();if(checkpoint?.quiet)both(undefined,checkpoint);else if(checkpoint){discard();setStatus('That audible-only attempt ended. Start a new Sync on both devices.');}else{discard();setStatus('Saved progress expired. Start a new sync.');}}}>RESUME SYNC</button><button className="secondary" onClick={()=>{discard();setStatus('Saved sync discarded. No changes made.');}}>DISCARD PROGRESS</button></>}{active&&<button className="secondary" onClick={stop}>CANCEL SOUND</button>}</div>
+    <label>PASTE FROM ANOTHER DEVICE<textarea aria-label="Paste transferred note" value={paste} onChange={e=>setPaste(e.target.value)} maxLength={120000} spellCheck={false} autoComplete="off"/></label><button className="secondary" disabled={!paste.trim()} onClick={()=>preview(paste)}>PREVIEW PASTED NOTE</button></details>;
+  return <section className="transfer no-print" aria-labelledby="transfer"><h2 id="transfer">SYNC</h2>
+    {mode==='sound'?<>
+    <p className="meta">Press Sync on both devices and keep them close. New lines are added, duplicates skipped, nothing deleted. The app picks the tones itself.</p>
+    <div className="row wrap"><button className="sync-big" disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>both()}>{active?'SYNCING…':'SYNC'}</button>{saved&&!active&&<><button onClick={()=>{const checkpoint=loadSoundCheckpoint();if(checkpoint?.quiet)both(undefined,checkpoint);else if(checkpoint){discard();setStatus('That audible-only attempt ended. Start a new Sync on both devices.');}else{discard();setStatus('Saved progress expired. Start a new sync.');}}}>RESUME SYNC</button><button className="secondary" onClick={()=>{discard();setStatus('Saved sync discarded. No changes made.');}}>DISCARD PROGRESS</button></>}{active&&<button className="secondary" onClick={stop}>CANCEL</button>}</div>
     {active&&<section aria-label="Overall sync progress" className="sync-live">
       <p className="meta">Connection: {quality?`${Math.round(100*quality.verified/quality.total)}% · ${quality.verified} of ${quality.total} incoming chunks received on first pass`:'measuring incoming chunks…'}</p>
       <progress aria-label="Sync progress" max={Math.max(1,total)} value={totalsKnown?(total?done:1):undefined}/>
       <p className="meta">{!totalsKnown?'Pairing… No time estimate yet.':total===done?'All chunks transferred. Waiting for confirmation…':<>{done} / {total} chunks transferred{eta===undefined?' · Measuring transfer speed…':` · About ${eta<60?`${eta} sec`:`${Math.floor(eta/60)} min${eta%60?` ${eta%60} sec`:''}`} of transfer left`}</>}</p>
     </section>}
+    {(['send','receive'] as const).map(dir=>{const pr=progress[dir];return pr&&<div key={dir} role="group" aria-label={`Sound ${dir} progress`}><progress aria-label={`Sound ${dir} progress`} value={pr.count} max={pr.total}/><p className="meta">{dir==='send'?'SENT':'RECEIVED'} {pr.count} / {pr.total} CHUNKS</p></div>;})}
+    {statusLine}
+    {offerAudible&&!active&&<div><p>Sound did not get through on this pair. Try another way:</p><div className="row wrap"><button onClick={()=>both(2)}>RETRY AUDIBLE</button><button className="secondary" onClick={()=>changeMode('camera')}>USE CAMERA</button><button className="secondary" onClick={()=>changeMode('wifi')}>USE WI-FI</button></div></div>}
+    <details><summary>More ways to sync</summary>
+    {modesRow}
     <details><summary>Sound options</summary>
       <p className="meta">Interrupted sync keeps verified chunks on this device for 30 minutes. Reopen and tap Resume Sync. If the other device stopped too, tap Resume there as well. Incomplete transfers never change your note.</p>
-      <p>Note data uses high tones, around 17–19 kHz. Some people can hear them, and some devices filter them out.</p>
+      <p>Note data starts with high quiet tones and steps down to mid, then audible, on its own until the other device hears it. The band that worked is remembered. Tones start soft and get louder only if a retry is needed. Sound is unencrypted.</p>
       <button className="secondary" disabled={active} onClick={()=>void testPing(true).then(()=>setStatus('Played a one-second high tone. Use Sync to test decoding on both devices.')).catch(()=>setStatus('Could not play the test tone.'))}>PLAY TEST PING</button>
       <button className="secondary" disabled={active} onClick={()=>{setDiag('');void testBands(setDiag).then(setDiag).catch(()=>setDiag('Connection test needs microphone permission. Nothing was measured.'));}}>TEST CONNECTION</button>
       {diag&&<><pre className="meta" style={{whiteSpace:'pre-wrap'}}>{diag}</pre>{diag.includes('kHz:')&&<button className="secondary" onClick={()=>void navigator.clipboard?.writeText(diag).then(()=>setStatus('Test report copied. Paste it anywhere.')).catch(()=>setStatus('Could not copy. Select the report text and copy it by hand.'))}>COPY REPORT</button>}</>}
       <p className="meta">Test Connection plays short tones in each sync band and checks what this device hears. Run it on both devices and compare.</p>
     </details>
+    {textAndQr}
+    </details>
     <p className="meta">{bytes ? `${bytes.toLocaleString()} bytes · ${estimate} of sound per device before compression, plus pairing and retries. ` : ''}QR supports up to 600 bytes. For long notes, text transfer is faster.</p>
-    {(['send','receive'] as const).map(mode=>{const p=progress[mode];return p&&<div key={mode} role="group" aria-label={`Sound ${mode} progress`}><progress aria-label={`Sound ${mode} progress`} value={p.count} max={p.total}/><p className="meta">{mode==='send'?'SENT':'RECEIVED'} {p.count} / {p.total} CHUNKS</p></div>;})}</details>
-    {status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undoSync()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}{offerAudible&&!active&&<div><p>Some speakers or microphones filter quiet tones. On both devices, choose audible to start a fresh sync.</p><button onClick={()=>both(2)}>RETRY WITH AUDIBLE SOUND</button></div>}</>}</section>;
+    </>:<>
+    {modesRow}
+    <Suspense fallback={<p>Opening camera tools…</p>}>{mode==='wifi'?<LanSync note={note} complete={receiveComplete} undo={undoSync}/>:mode==='colour'?<ColourSync note={note} complete={receiveComplete} undo={undoSync}/>:<CameraSync key={mode} grid={mode==='grid'||mode==='turns'} turns={mode==='turns'} colour={mode==='cqr'} mixed={mode==='mixed'} note={note} complete={receiveComplete} undo={undoSync}/>}</Suspense>
+    <button className="secondary" onClick={()=>changeMode('sound')}>BACK TO SOUND SYNC</button>
+    {textAndQr}
+    {statusLine}
+    </>}
+  </section>;
 }
