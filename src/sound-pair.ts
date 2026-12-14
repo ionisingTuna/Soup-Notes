@@ -29,7 +29,16 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
     stage=first?'sending-first':'sending-reply';const slot=++turn;clearTimeout(deadline);clearTimeout(retryTimer);
     h.status(from===to&&resuming?'Checking which chunks the other device still needs…':audible&&options.quiet?'Sending audible data: keep devices close…':'Sending: keep devices close…');h.progress('send',sent.size,frames.length);
     await pause(850);
-    for(let i=from;i<to;i++){if(stopped||slot!==turn)return;await play(frames[i],!repair,version>=5&&!first&&!repair&&!audible&&cleanIncoming>=2);if(stopped||slot!==turn)return;sent.add(i);checkpoint();h.progress('send',sent.size,frames.length);await pause(550);}
+    const cleanReturn=version>=5&&!first&&!repair&&!audible&&cleanIncoming>=2;
+    for(let i=from;i<to;i++){
+      if(stopped||slot!==turn)return;
+      await play(frames[i],!repair,cleanReturn);
+      if(stopped||slot!==turn)return;
+      sent.add(i);checkpoint();h.progress('send',sent.size,frames.length);
+      // Keep the full guard before exchanging control, and throughout repairs.
+      // Save airtime only between consecutive payloads on a proven clean turn.
+      await pause(cleanReturn&&i+1<to?325:550);
+    }
     if(stopped||slot!==turn)return;
     await play(control('E'));
     if(stopped||slot!==turn)return;
