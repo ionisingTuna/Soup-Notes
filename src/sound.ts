@@ -1,3 +1,4 @@
+import {packSoundNote,unpackSoundNote} from './sound-compression';
 import factory from 'ggwave';
 import type {SoundCheckpoint} from './sound-checkpoint';
 import { Assembly } from './sound-protocol';
@@ -123,16 +124,17 @@ export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'s
     dispose=()=>{if(rx>=0)g.free(rx);if(tx>=0)g.free(tx);};
     if(rx<0||tx<0)throw new Error('Could not start sound');
     const id=resume?.id??Array.from(crypto.getRandomValues(new Uint8Array(3)),n=>n.toString(16).padStart(2,'0')).join('');
-    pair=pairSound(note,id,{status,progress,checkpoint,readyToPlay:listenBeforeTalk,done:text=>{stop();done(text);},fail:text=>{stop();fail(text);},play:text=>new Promise<void>((resolve,reject)=>{
+    const wireNote=await packSoundNote(note);if(closed)return;
+    pair=pairSound(note,id,{status,progress,checkpoint,readyToPlay:listenBeforeTalk,done:text=>{stop();void unpackSoundNote(text).then(done,()=>fail('Could not read the compressed note. No changes made.'));},fail:text=>{stop();fail(text);},play:(text,fast)=>new Promise<void>((resolve,reject)=>{
       if(closed)return resolve();
-      const encoded=g.encode(tx,text,quiet?g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_NORMAL:slow?g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL:g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_FAST,18);
+      const encoded=g.encode(tx,text,quiet?(fast?g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_FAST:g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_NORMAL):slow?g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL:g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_FAST,18);
       if(!encoded?.length)return reject(new Error('Could not encode tone'));
       // Reset the decoder between turns so our own tone tail never enters its state.
       if(rx>=0){g.free(rx);rx=-1;}
       const pcm=new Float32Array(new Uint8Array(encoded).buffer), buffer=context.createBuffer(1,pcm.length,context.sampleRate);
       buffer.copyToChannel(pcm,0);const source=context.createBufferSource();playback=source;source.buffer=buffer;source.connect(context.destination);
       source.onended=()=>{source.disconnect();playback=undefined;availableAt=performance.now();if(!closed){rx=g.init(rp);if(rx<0){reject(new Error('Could not resume microphone'));return;}}resolve();};source.start();
-    })},Math.random,{resume,quiet,slow});
+    })},Math.random,{resume,quiet,slow,wireNote,wireVersion:3});
     const capture=new AudioWorkletNode(context,'soup-capture');
     capture.port.onmessage=({data}:MessageEvent<Float32Array>)=>{
       if(closed||rx<0)return;if(nearBand(data))recentEnergy=performance.now();const packet=g.decode(rx,new Uint8Array(data.buffer));

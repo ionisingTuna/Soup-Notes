@@ -1,10 +1,11 @@
 import { Assembly, makeFrames } from './sound-protocol.ts';
 import {noteFingerprint,type SoundCheckpoint} from './sound-checkpoint.ts';
 
-type Hooks = {readyToPlay?:()=>Promise<void>;play:(text:string)=>Promise<void>;status:(text:string)=>void; progress:(dir:'send'|'receive',n:number,total:number)=>void; done:(text:string)=>void; fail:(msg:string)=>void; checkpoint?:(value:SoundCheckpoint)=>void};
+type Hooks = {readyToPlay?:()=>Promise<void>;play:(text:string,fast?:boolean)=>Promise<void>;status:(text:string)=>void; progress:(dir:'send'|'receive',n:number,total:number)=>void; done:(text:string)=>void; fail:(msg:string)=>void; checkpoint?:(value:SoundCheckpoint)=>void};
 const hex=(n:number)=>n.toString(16).padStart(4,'0');
-export function pairSound(note:string,id:string,h:Hooks,random=Math.random,options:{resume?:SoundCheckpoint;quiet?:boolean;slow?:boolean}={}) {
-  const frames=note?makeFrames(note,id):[], outgoing=noteFingerprint(note), resume=options.resume;
+export function pairSound(note:string,id:string,h:Hooks,random=Math.random,options:{resume?:SoundCheckpoint;quiet?:boolean;slow?:boolean;wireNote?:string;wireVersion?:3}={}) {
+  const wire=options.wireNote??note, version=options.wireVersion??2;
+  const frames=wire?makeFrames(wire,id):[], outgoing=noteFingerprint(note), wireFingerprint=noteFingerprint(wire), resume=options.resume;
   const stageNames=['seek','wait-first','sending-first','wait-reply','sending-reply','wait-feedback','linger','done'] as const;
   let stage:typeof stageNames[number]='seek', peer='', lastAnswer=0, playing=false, stopped=false, isFirst=false, resuming=false, remoteFingerprint='';
   let turn=0;
@@ -17,14 +18,14 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
   function fail(message:string){if(stopped)return;stop();h.fail(message);}
   function timeout(ms:number){clearTimeout(deadline);deadline=setTimeout(()=>fail('The other device stopped responding. No changes made.'),ms);}
   function checkpoint(){if(peer)h.checkpoint?.({id,peer,outgoing,quiet:!!options.quiet,slow:!!options.slow,role:isFirst?'first':'second',received:[...receivedFrames.values()],sent:[...sent],touched:Date.now()});}
-  async function play(text:string){const slot=turn;if(stopped)return;await h.readyToPlay?.();if(stopped||slot!==turn||playing)return;playing=true;try{await h.play(text);}finally{playing=false;}}
+  async function play(text:string,fast=false){const slot=turn;if(stopped)return;await h.readyToPlay?.();if(stopped||slot!==turn||playing)return;playing=true;try{await h.play(text,fast);}finally{playing=false;}}
   const pause=(ms:number)=>new Promise<void>(yes=>setTimeout(yes,ms));
-  const control=(kind:string,to=peer,a=frames.length,b=0)=>`SP2${kind}${id}${to}${hex(a)}${hex(b)}${outgoing}`;
-  async function send(first:boolean,from:number,to:number){
+  const control=(kind:string,to=peer,a=frames.length,b=0)=>`SP${version}${kind}${id}${to}${hex(a)}${hex(b)}${wireFingerprint}`;
+  async function send(first:boolean,from:number,to:number,repair=false){
     stage=first?'sending-first':'sending-reply';const slot=++turn;clearTimeout(deadline);clearTimeout(retryTimer);
     h.status(from===to&&resuming?'Checking which chunks the other device still needs…':'Sending: keep devices close…');h.progress('send',sent.size,frames.length);
     await pause(850);
-    for(let i=from;i<to;i++){if(stopped||slot!==turn)return;await play(frames[i]);if(stopped||slot!==turn)return;sent.add(i);checkpoint();h.progress('send',sent.size,frames.length);await pause(550);}
+    for(let i=from;i<to;i++){if(stopped||slot!==turn)return;await play(frames[i],!repair);if(stopped||slot!==turn)return;sent.add(i);checkpoint();h.progress('send',sent.size,frames.length);await pause(550);}
     if(stopped||slot!==turn)return;
     await play(control('E'));
     if(stopped||slot!==turn)return;
@@ -57,7 +58,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
   async function receive(packet: Int8Array|Uint8Array){
     if(stopped||playing)return;
     const text=new TextDecoder().decode(packet);
-    const c=text.match(/^SP2([HRYEQKA])([0-9a-f]{6})([0-9a-f]{6})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{8})$/);
+    const c=text.startsWith(`SP${version}`)?text.slice(3).match(/^([HRYEQKA])([0-9a-f]{6})([0-9a-f]{6})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{8})$/):null;
     if(c){
       const [,kind,from,to,firstField,lastField,fingerprint]=c,a=parseInt(firstField,16),b=parseInt(lastField,16);
       if(from===id||a>6000||b>6000||resume&&from!==resume.peer)return;
@@ -82,7 +83,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
         return;
       }
       if(to!==id||from!==peer||fingerprint!==remoteFingerprint)return;
-      if(kind==='Q'&&stage==='wait-feedback'&&a<b&&b<=frames.length){await send(isFirst,a,b);return;}
+      if(kind==='Q'&&stage==='wait-feedback'&&a<b&&b<=frames.length){await send(isFirst,a,b,true);return;}
       if(kind==='E'&&stage==='linger'){await pause(1050);await play(control('A'));return;}
       if(kind==='E'&&(stage==='wait-first'||stage==='wait-reply')){
         const initial=stage==='wait-first';

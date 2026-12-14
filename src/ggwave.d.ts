@@ -7,7 +7,7 @@ declare module 'ggwave' {
     encode(id: number, payload: string, protocol: unknown, volume: number): Int8Array;
     decode(id: number, samples: Uint8Array): Int8Array | null;
     SampleFormat: { GGWAVE_SAMPLE_FORMAT_F32: unknown };
-    ProtocolId: { GGWAVE_PROTOCOL_AUDIBLE_FAST: unknown; GGWAVE_PROTOCOL_AUDIBLE_NORMAL: unknown; GGWAVE_PROTOCOL_ULTRASOUND_NORMAL: unknown };
+    ProtocolId: { GGWAVE_PROTOCOL_AUDIBLE_FAST: unknown; GGWAVE_PROTOCOL_AUDIBLE_NORMAL: unknown; GGWAVE_PROTOCOL_ULTRASOUND_NORMAL: unknown; GGWAVE_PROTOCOL_ULTRASOUND_FAST: unknown };
     GGWAVE_OPERATING_MODE_RX: number;
     GGWAVE_OPERATING_MODE_TX: number;
   }
