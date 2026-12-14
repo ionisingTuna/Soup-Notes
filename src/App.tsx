@@ -1,6 +1,7 @@
 import SyncBoundary from './SyncBoundary';
 import { clearSoundCheckpoint } from './sound-checkpoint';
 import { compareIncoming } from './merge';
+import { verifyCode } from './sync-verify';
 import { birthdayAnswer } from './birthdays';
 import release from '../public/release.json';
 import { AiError, describeFailure } from './ai-errors';
@@ -207,10 +208,10 @@ export default function App() {
       const local=current.current.note.lines, incoming=parseText(text);
       const {added,duplicates,conflicts}=compareIncoming(local,incoming);
       if(conflicts.length){setPreview({mode:'merge',lines:incoming});requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));return 'To-do states disagree. Review before merging. No changes made.';}
-      if(!added.length)return 'Already in sync. No lines changed.';
+      if(!added.length)return `Already in sync. No lines changed. Final check code: ${verifyCode(textOf(local))}. The same code on both devices means identical.`;
       if(!commit([...local,...added])){setPreview({mode:'merge',lines:incoming});return 'Could not save automatically. Review or export before retrying.';}
       syncedSnapshot.current=current.current.note.lines;setPreview(null);
-      const message=`Synced: added ${added.length} ${added.length===1?'line':'lines'}, skipped ${duplicates} ${duplicates===1?'duplicate':'duplicates'}. Undo is available.`;
+      const message=`Synced: added ${added.length} ${added.length===1?'line':'lines'}, skipped ${duplicates} ${duplicates===1?'duplicate':'duplicates'}. Undo is available. Final check code: ${verifyCode(textOf([...local,...added]))}. The same code on both devices means identical.`;
       setNotice(message);return message;
     }catch{return 'Incoming note is too large. Nothing was changed.';}
   }

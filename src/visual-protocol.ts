@@ -13,6 +13,7 @@ export class VisualReceive {
  private digest='';total=0;
  get count(){return this.parts.size;}
  firstMissing(){for(let i=0;i<this.total;i++)if(!this.parts.has(i))return i;return -1;}
+ mask(){const bytes=new Uint8Array(Math.ceil(this.total/8));for(const i of this.parts.keys())bytes[i>>3]|=1<<(i&7);return [...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');}
  add(packet:string,id:string):{text?:string;digest:string}|null {
   const m=/^SQ1D\|([a-f\d]{16})\|([a-f\d]{8})\|(\d{1,4})\|(\d{1,4})\|([a-f\d]{8})\|([\w-]{0,294})$/.exec(packet);
   if(!m||m[1]!==id)return null;

@@ -2,15 +2,16 @@ import {pairedChunkBytes as chunkBytes} from './sound-protocol.ts';
 const enc=new TextEncoder(), prefix='\u001eSOUPZIP:';
 const length=(text:string)=>enc.encode(text).length;
 const asBlob=(bytes:Uint8Array<ArrayBuffer>)=>new Blob([bytes]);
+const b64=(bytes:Uint8Array)=>{let body='';for(let at=0;at<bytes.length;at+=8192)body+=String.fromCharCode(...bytes.subarray(at,at+8192));return btoa(body);};
 export async function packSoundNote(note:string){
- if(length(note)<chunkBytes*2||!('CompressionStream' in globalThis))return note;
- try{
+ if(length(note)<chunkBytes*2)return note;
+ const best={text:note,size:Math.ceil(length(note)/chunkBytes)};
+ if('CompressionStream' in globalThis)try{
   const stream=new Blob([note]).stream().pipeThrough(new CompressionStream('gzip'));
-  const bytes=new Uint8Array(await new Response(stream).arrayBuffer());
-  let body='';for(let at=0;at<bytes.length;at+=8192)body+=String.fromCharCode(...bytes.subarray(at,at+8192));
-  const packed=prefix+btoa(body);
-  return Math.ceil(length(packed)/chunkBytes)<Math.ceil(length(note)/chunkBytes)?packed:note;
- }catch{return note;}
+  const packed=prefix+b64(new Uint8Array(await new Response(stream).arrayBuffer()));
+  const size=Math.ceil(length(packed)/chunkBytes);if(size<best.size){best.text=packed;best.size=size;}
+ }catch{/* gzip unavailable or failed; dictionary path may still apply */}
+ return best.text;
 }
 export async function unpackSoundNote(text:string){
  if(!text.startsWith(prefix))return text;

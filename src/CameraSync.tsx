@@ -4,6 +4,7 @@ import {syncSound} from './sound';
 import QRCode from 'qrcode';
 import {visualFrames,visualId,VisualReceive} from './visual-protocol';
 import {packSoundNote,unpackSoundNote} from './sound-compression';
+import {verifyCode} from './sync-verify';
 
 type Props={note:string;complete:(text:string)=>string;undo:()=>boolean;mixed?:boolean;grid?:boolean;turns?:boolean};
 export default function CameraSync({note,complete,undo,mixed=false,grid=false,turns=false}:Props){
@@ -69,9 +70,12 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
    const baseline=self?readPair(localStorage,self):undefined;
    const offer=offerDelta(self,baseline,note,same);
    const hello=turns?`SQ3${role==='first'?'A':'B'}|${id}`:mixed?`SQ1H|${id}`:`SQ2H|${id}|${offer.id}|${offer.expected}|${offer.marker}`;
-   let peer='', peerAck=false, incomingText:string|undefined, incomingDigest='', pos=0, tick=0, firstAt=0, seenAt=0, result='', decoding=false;
+   let peer='', peerAck=false, incomingText:string|undefined, incomingDigest='', pos=0, tick=0, firstAt=0, seenAt=0, result='', decoding=false, myVerify='', verifyDone=false;
    const single=qrScanner(),multiple=grid?qrGridScanner():undefined;let reading=false;
-   let width:gridSize=grid?4:1,lastReport=0,requested=-1,reportAt=performance.now();
+   let width:gridSize=grid?4:1,lastReport=0,requested=-1,reportAt=performance.now(),batchStart=0;
+   const batchMask={text:'',at:0};
+   const maskHas=(mask:string,i:number)=>{const b=parseInt(mask.slice((i>>3)*2,(i>>3)*2+2)||'00',16);return (b>>(i&7))&1;};
+   const batchDone=(n:number,count:number)=>{if(!batchMask.text)return false;for(let i=batchStart;i<batchStart+count&&i<n;i++)if(!maskHas(batchMask.text,i))return false;return true;};
    type gridSize=1|2|4;
    function draw(target:HTMLCanvasElement,raw:string){void QRCode.toCanvas(target,raw,{width:576,margin:4,errorCorrectionLevel:'M'}).catch(()=>fail('Could not show a QR. Use Sound or .txt instead.'));}
    const show=()=>{
@@ -80,21 +84,27 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
     if(grid&&paired&&performance.now()-reportAt>8500&&width>1){width=width===4?2:1;reportAt=performance.now();setStatus(`Scanning slowly. Showing ${width} ${width===1?'QR':'QRs'} per frame.`);}
     // Periodically show a large control QR. Payload slots keep advancing independently.
     const onReceiveTurn=turns&&(role==='second'?incomingText===undefined:peerAck);
-    const control=!paired||tick%9===0?hello:ack&&(peerAck||tick%3===0)?ack:grid&&(onReceiveTurn||tick%5===0)?`SQ2P|${id}|${peer}|${incoming.count}|${incoming.firstMissing()}`:'';
+    const vcode=myVerify&&!verifyDone?`SQ4V|${id}|${peer}|${myVerify}`:'';
+    const control=vcode&&tick%2===0?vcode:!paired||tick%9===0?hello:ack&&(peerAck||tick%3===0)?ack:grid&&(onReceiveTurn||tick%5===0)?`SQ2P|${id}|${peer}|${incoming.count}|${incoming.firstMissing()}|${incoming.mask()}`:'';
     tick++;
-    const count=control||outgoing.frames.length===1?1:width===4&&outgoing.frames.length>=4?4:width>=2?2:1;
-    if(count===1){if(canvas.parentElement)canvas.parentElement.dataset.layout='single';draw(canvas,control||outgoing.frames[requested>=0&&tick%2===0?requested:pos++%outgoing.frames.length]);return;}
+    const total=outgoing.frames.length, sb=grid&&!mixed&&total<=64;
+    if(sb)batchStart=Math.min(batchStart,Math.max(0,total-1));
+    const want=total-batchStart;
+    const count=control||total===1?1:sb?Math.min(width===4?4:width>=2?2:1,want):width===4&&total>=4?4:width>=2?2:1;
+    if(count===1){if(canvas.parentElement)canvas.parentElement.dataset.layout='single';draw(canvas,control||outgoing.frames[sb?batchStart:requested>=0&&tick%2===0?requested:pos++%total]);return;}
     if(canvas.parentElement)canvas.parentElement.dataset.layout=String(count);
-    for(let i=0;i<count;i++){const tile=tiles.current[i];if(tile)draw(tile,outgoing.frames[pos++%outgoing.frames.length]);}
+    for(let i=0;i<count;i++){const tile=tiles.current[i];if(tile)draw(tile,outgoing.frames[sb?batchStart+i:pos++%total]);}
 
    };
    function finish(){
     if(incomingText===undefined||!peerAck||result)return;
     result=apply(incomingText,'Camera');
     if(self&&remoteId&&(result.startsWith('Synced: added')||result.startsWith('Already in sync')||result==='Sync finished. No incoming lines.')){void createBaseline(self,remoteId,[note,incomingText].filter(Boolean).join('\n')).then(next=>{if(savePair(localStorage,next))setHasPair(true);}).catch(()=>{});}
-    setStatus(`Both devices verified the transfer. Keep cameras pointed for a moment. ${result}`);
+    const clean=/^(Synced: added|Already in sync|Sync finished)/.test(result);
+    if(clean)myVerify=verifyCode(`${note}\n${incomingText}`);
+    setStatus(clean?`Both devices verified the transfer. Exchanging final check… ${result}`:`Both devices verified the transfer. Keep cameras pointed for a moment. ${result}`);
     clearTimeout(timeout);
-    linger=window.setTimeout(()=>finishMode(result),7000);
+    linger=window.setTimeout(()=>finishMode(result),clean?15000:7000);
    }
    async function accept(raw:string){
     if(closed)return;
@@ -111,7 +121,12 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
      return;
     }
     if(!paired)return;
-    if(grid&&raw.startsWith(`SQ2P|${peer}|${id}|`)){const fields=raw.split('|'),n=Number(fields[3]),missing=Number(fields[4]);if(Number.isInteger(missing)&&missing>=0&&missing<outgoing.frames.length)requested=missing;else requested=-1;if(Number.isInteger(n)&&n>lastReport&&n<=outgoing.frames.length){lastReport=n;reportAt=performance.now();}return;}
+    if(grid&&raw.startsWith(`SQ2P|${peer}|${id}|`)){const fields=raw.split('|'),n=Number(fields[3]),missing=Number(fields[4]),mask=fields[5]||'';if(Number.isInteger(missing)&&missing>=0&&missing<outgoing.frames.length)requested=missing;else requested=-1;if(Number.isInteger(n)&&n>lastReport&&n<=outgoing.frames.length){lastReport=n;reportAt=performance.now();}
+     if(/^[0-9a-f]{2,32}$/.test(mask)){batchMask.text=mask;batchMask.at=performance.now();
+      const total=outgoing.frames.length,count=Math.min(width===4?4:width>=2?2:1,total-batchStart);
+      if(total>1&&total<=64&&batchDone(total,count)&&batchStart+count<total){batchStart+=count;reportAt=performance.now();setStatus(`Batch confirmed. Showing parts ${batchStart+1} to ${Math.min(batchStart+count,total)} of ${total}.`);}}
+     return;}
+    if(raw.startsWith(`SQ4V|${peer}|${id}|`)){const code=raw.split('|')[3]||'';if(code&&myVerify){verifyDone=true;clearTimeout(linger);const msg=code===myVerify?`Verified identical: both devices hold the same note. ${result}`:`Warning: notes differ after sync. Nothing was deleted. Compare the final check codes, then Undo and retry if needed. ${result}`;setStatus(msg);linger=window.setTimeout(()=>finishMode(msg),6000);}return;}
     if(raw===`SQ1A|${peer}|${id}|${outgoing.digest}`){peerAck=true;if(turns&&role==='first'&&incomingText===undefined)setStatus('Turn 2: scan the other device.');finish();return;}
     if(decoding||incomingText!==undefined)return;
     if(turns&&role==='first'&&!peerAck)return;
