@@ -30,7 +30,7 @@ try {
    });
    await page.goto(url);await page.evaluate(()=>{if(!window.traceSync)return;let last='';new MutationObserver(()=>{const now=document.querySelector('.transfer [role=status]')?.textContent;if(now&&now!==last){last=now;void window.traceSync('status',now);}}).observe(document.body,{subtree:true,childList:true,characterData:true});});await page.getByRole('textbox',{name:'New line'}).fill(initial);await page.getByRole('button',{name:'ADD',exact:true}).click();await page.getByRole('button',{name:'SYNC',exact:true}).click();
  }
- if(process.env.SOUP_QUIET)for(const page of [a,b]){await page.getByText('Sound options',{exact:true}).click();await page.getByLabel('QUIET MODE',{exact:true}).check();if(page===a)await page.locator('.transfer').screenshot({path:'/downloads/soup-quiet-mode.png'});}
+
  if(process.env.SOUP_STAGGER){await a.getByRole('button',{name:'SYNC BOTH DEVICES'}).click();await new Promise(ok=>setTimeout(ok,Number(process.env.SOUP_STAGGER)));await b.getByRole('button',{name:'SYNC BOTH DEVICES'}).click();}
  else await Promise.all([a.getByRole('button',{name:'SYNC BOTH DEVICES'}).click(),b.getByRole('button',{name:'SYNC BOTH DEVICES'}).click()]);
  if(big){const target=big==='A'?a:b;await target.waitForFunction(()=>JSON.parse(localStorage.getItem('soup-sound-checkpoint:v1')??'null')?.received?.length>=1,{},{timeout:90000});await target.reload();const note=target===a?sample[0]:sample[1];assert.deepEqual(await target.locator('.line-text').allTextContents(),[note]);await target.getByRole('button',{name:'SYNC',exact:true}).click();await target.getByRole('button',{name:'RESUME SYNC',exact:true}).click();}

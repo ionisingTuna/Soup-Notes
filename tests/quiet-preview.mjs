@@ -20,7 +20,7 @@ try {
   Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>window.testAudio.createMediaStreamDestination().stream});
  });
  await page.goto('http://localhost:4173/');
- await page.getByRole('button',{name:'SYNC',exact:true}).click();await page.getByText('Sound options',{exact:true}).click();await page.getByLabel('QUIET MODE',{exact:true}).check();
+ await page.getByRole('button',{name:'SYNC',exact:true}).click();await page.getByText('Sound options',{exact:true}).click();assert.equal(await page.getByRole('button',{name:'RETRY WITH AUDIBLE SOUND'}).count(),0);
  await page.getByRole('button',{name:'PLAY TEST PING'}).click();await page.getByText('Played a one-second high tone.',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.testPingHz),18000);
  await page.screenshot({path:'/downloads/soup-quiet-mode-mobile.png'});
  await page.getByRole('button',{name:'SYNC BOTH DEVICES'}).click();
@@ -28,7 +28,7 @@ try {
  const quiet=await page.evaluate(()=>window.testBands.at(-1));
  assert.ok(quiet>=16900&&quiet<=19500,`Unexpected quiet peak: ${quiet}`);
  await retry.scrollIntoViewIfNeeded();await page.screenshot({path:'/downloads/soup-quiet-fallback-mobile.png'});
- await retry.click();assert.equal(await page.getByLabel('QUIET MODE',{exact:true}).isChecked(),false);
+ await retry.click();
  await page.waitForFunction(()=>window.testBands.at(-1)<4000);
  console.log('PASS: 18 kHz ping, quiet handshake peak '+quiet+' Hz; no peer causes an explicit fallback; audible retry verified. No automatic audible tone.');
 }finally{await browser.close();}
