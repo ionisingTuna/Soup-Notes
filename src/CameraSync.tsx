@@ -87,7 +87,7 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
     const vcode=myVerify&&!verifyDone?`SQ4V|${id}|${peer}|${myVerify}`:'';
     const control=vcode&&tick%2===0?vcode:!paired||tick%9===0?hello:ack&&(peerAck||tick%3===0)?ack:grid&&(onReceiveTurn||tick%5===0)?`SQ2P|${id}|${peer}|${incoming.count}|${incoming.firstMissing()}|${incoming.mask()}`:'';
     tick++;
-    const total=outgoing.frames.length, sb=grid&&!mixed&&total<=64;
+    const total=outgoing.frames.length, sb=grid&&!mixed&&total<=4&&total<=(width===4?4:width>=2?2:1);
     if(sb)batchStart=Math.min(batchStart,Math.max(0,total-1));
     const want=total-batchStart;
     const count=control||total===1?1:sb?Math.min(width===4?4:width>=2?2:1,want):width===4&&total>=4?4:width>=2?2:1;
@@ -127,14 +127,14 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
       if(total>1&&total<=64&&batchDone(total,count)&&batchStart+count<total){batchStart+=count;reportAt=performance.now();setStatus(`Batch confirmed. Showing parts ${batchStart+1} to ${Math.min(batchStart+count,total)} of ${total}.`);}}
      return;}
     if(raw.startsWith(`SQ4V|${peer}|${id}|`)){const code=raw.split('|')[3]||'';if(code&&myVerify){verifyDone=true;clearTimeout(linger);const msg=code===myVerify?`Verified identical: both devices hold the same note. ${result}`:`Warning: notes differ after sync. Nothing was deleted. Compare the final check codes, then Undo and retry if needed. ${result}`;setStatus(msg);linger=window.setTimeout(()=>finishMode(msg),6000);}return;}
-    if(raw===`SQ1A|${peer}|${id}|${outgoing.digest}`){peerAck=true;if(turns&&role==='first'&&incomingText===undefined)setStatus('Turn 2: scan the other device.');finish();return;}
+    if(raw===`SQ1A|${peer}|${id}|${outgoing.digest}`){peerAck=true;reportAt=performance.now();if(turns&&role==='first'&&incomingText===undefined)setStatus('Turn 2: scan the other device.');finish();return;}
     if(decoding||incomingText!==undefined)return;
     if(turns&&role==='first'&&!peerAck)return;
     const part=incoming.add(raw,peer);if(!part)return;
     const now=performance.now();if(!firstAt)firstAt=now;seenAt=now;
     const gap=incoming.count>1?(seenAt-firstAt)/(incoming.count-1):0;
     setProgress({count:incoming.count,total:incoming.total,eta:Math.ceil((incoming.total-incoming.count)*gap/1000)});
-    if(part.text!==undefined){decoding=true;try{const text=await unpackSoundNote(part.text);if(closed)return;incomingText=text;incomingDigest=part.digest;setStatus(turns&&role==='second'?'Turn 2: showing your note.':'Incoming note verified. Waiting for the other device to verify yours…');finish();}catch{fail('Could not verify the scanned note. Nothing merged.');}finally{decoding=false;}}
+    if(part.text!==undefined){decoding=true;try{const text=await unpackSoundNote(part.text);if(closed)return;incomingText=text;incomingDigest=part.digest;reportAt=performance.now();setStatus(turns&&role==='second'?'Turn 2: showing your note.':'Incoming note verified. Waiting for the other device to verify yours…');finish();}catch{fail('Could not verify the scanned note. Nothing merged.');}finally{decoding=false;}}
    }
    scan=window.setInterval(async()=>{
     if(closed||reading||view.readyState<2||!view.videoWidth)return;
