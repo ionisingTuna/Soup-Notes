@@ -1,3 +1,5 @@
+import {sendSound,receiveSound} from './sound';
+import {makeFrames} from './sound-protocol';
 import {useEffect,useRef,useState} from 'react';
 import QRCode from 'qrcode';
 import {visualFrames,VisualReceive,visualId} from './visual-protocol';
@@ -25,11 +27,14 @@ async function gather(pc:RTCPeerConnection){
 }
 export default function LanSync({note,complete,undo}:{note:string;complete:(note:string)=>string;undo:()=>boolean}){
  const peer=useRef<RTCPeerConnection|null>(null),cam=useRef<MediaStream|null>(null),video=useRef<HTMLVideoElement>(null),scan=useRef<number|undefined>(undefined),timer=useRef<number|undefined>(undefined);
+ const acoustic=useRef<{stop:()=>void;ready:Promise<void>}|null>(null);
+ const [audioMode,setAudioMode]=useState<'play'|'listen'|''>(''),[audioProgress,setAudioProgress]=useState({done:0,total:0});
+ function stopAudio(){acoustic.current?.stop();acoustic.current=null;setAudioMode('');}
  const [handling,setHandling]=useState(false),[showReply,setShowReply]=useState(false);
  const [mode,setMode]=useState<'idle'|'offer'|'answer'|'linked'>('idle'),[input,setInput]=useState(''),[code,setCode]=useState(''),[qr,setQr]=useState(''),[status,setStatus]=useState(''),[scanning,setScanning]=useState(false),[scanInfo,setScanInfo]=useState(''),[progress,setProgress]=useState({n:0,total:0});
  function endScan(){clearInterval(scan.current);cam.current?.getTracks().forEach(t=>t.stop());cam.current=null;if(video.current)video.current.srcObject=null;setScanning(false);}
- function clear(){clearTimeout(timer.current);peer.current?.close();peer.current=null;endScan();}
- useEffect(()=>()=>{clearTimeout(timer.current);clearInterval(scan.current);cam.current?.getTracks().forEach(t=>t.stop());peer.current?.close();peer.current=null;},[]);
+ function clear(){clearTimeout(timer.current);peer.current?.close();peer.current=null;endScan();stopAudio();}
+ useEffect(()=>()=>{clearTimeout(timer.current);clearInterval(scan.current);cam.current?.getTracks().forEach(t=>t.stop());peer.current?.close();peer.current=null;acoustic.current?.stop();},[]);
  useEffect(()=>{
   let alive=true, pos=0, busy=false;setQr('');if(!code)return;
   const frames=code.length>300?visualFrames(code,visualId()).frames.map(frame=>frame.replace(/^SQ1D/,'SL1D')):[code];
@@ -51,6 +56,23 @@ export default function LanSync({note,complete,undo}:{note:string;complete:(note
    }catch{setScanInfo('Camera is open but frames could not be read. Paste the code instead.');}finally{busy=false;}},210);
   }catch{endScan();setScanInfo('');setStatus('Camera unavailable. Paste the pairing code instead.');}
  }
+ function wifiSound(role:'play'|'listen'){
+  if(acoustic.current)return;
+  endScan();setAudioMode(role);setAudioProgress({done:0,total:0});
+  const progress=(done:number,total:number)=>setAudioProgress({done,total});
+  const fail=()=>{stopAudio();setStatus('Could not exchange the Wi-Fi code over sound. Use QR or paste instead.');};
+  try{
+   if(role==='play'){
+    const payload=code.startsWith(zipped)?'SLZ'+code.slice(zipped.length):'SLP'+code.slice(prefix.length);
+    acoustic.current=sendSound(makeFrames(payload),progress,()=>{stopAudio();setStatus('Pairing code played. Continue on the other device.');},fail);
+    setStatus('Playing the pairing code. Keep the receiving device close.');
+   }else{
+    acoustic.current=receiveSound(raw=>{stopAudio();const kind=raw.slice(0,3);if(!['SLZ','SLP'].includes(kind)){setStatus('Heard sound, but not a Wi-Fi pairing code.');return;}setInput((kind==='SLZ'?zipped:prefix)+raw.slice(3));setStatus('Wi-Fi code received. Continuing automatically…');},progress,fail);
+    setStatus('Listening. On the other device, tap Play code.');
+   }
+   void acoustic.current.ready.catch(fail);
+  }catch{fail();}
+ }
  function connect(channel:RTCDataChannel,pc:RTCPeerConnection){
   const outgoing=new TextEncoder().encode(note),parts:Uint8Array<ArrayBuffer>[]=[];
   let expected=-1,received=0,remote='',remoteDone=false,ack=false,finished=false;
@@ -68,7 +90,7 @@ export default function LanSync({note,complete,undo}:{note:string;complete:(note
    throw new Error('Invalid packet');
   }catch{fail('Invalid transfer data. No changes made.');}};
  }
- function create(){clear();setCode('');setProgress({n:0,total:0});const pc=new RTCPeerConnection({iceServers:[]});peer.current=pc;timer.current=window.setTimeout(()=>{if(peer.current!==pc)return;clear();setMode('idle');setCode('');setStatus('Could not connect directly. Ensure both devices are on the same network and it permits device-to-device traffic.');},180000);return pc;}
+ function create(){clear();setCode('');setProgress({n:0,total:0});const pc=new RTCPeerConnection({iceServers:[]});peer.current=pc;timer.current=window.setTimeout(()=>{if(peer.current!==pc)return;clear();setMode('idle');setCode('');setStatus('Could not connect directly. Ensure both devices are on the same network and it permits device-to-device traffic.');},8*60_000);return pc;}
  async function offer(){try{setInput('');setShowReply(false);setMode('offer');setStatus('Preparing a direct pairing code…');const pc=create();connect(pc.createDataChannel('soup-notes'),pc);await pc.setLocalDescription(await pc.createOffer());await gather(pc);if(peer.current===pc&&pc.localDescription){setCode(await encode(pc.localDescription.toJSON()));setStatus('Show this code to the other device.');}}catch{clear();setMode('idle');setStatus('This browser could not start a direct connection.');}}
  async function answer(raw:string){try{const offer=await decode(raw,'offer'),pc=create();pc.ondatachannel=e=>connect(e.channel,pc);await pc.setRemoteDescription(offer);await pc.setLocalDescription(await pc.createAnswer());await gather(pc);if(peer.current===pc&&pc.localDescription){setCode(await encode(pc.localDescription.toJSON()));setStatus('Show this reply code to the device that started sync.');}}catch{clear();setStatus('Could not read that offer. Ask the other device to create a fresh one.');}}
  async function applyReply(raw:string){try{const pc=peer.current;if(!pc)throw new Error('No offer');await pc.setRemoteDescription(await decode(raw,'answer'));setStatus('Connecting over the local network…');}catch{setStatus('Could not read that reply. Check that it belongs to this offer.');}}
@@ -86,12 +108,13 @@ export default function LanSync({note,complete,undo}:{note:string;complete:(note
  const receiveCode=mode==='answer'&&!code||mode==='offer'&&showReply;
  const heading=mode==='idle'?'Sync over Wi-Fi':mode==='linked'?'Transfer':mode==='answer'?(code?'Show your reply':'Scan the first device’s code'):(showReply?'Scan the reply':'Show this code');
  return <section className="camera-sync" aria-label="Local Wi-Fi Sync"><h3>{heading}</h3>
- {mode==='idle'&&<><p>Put both devices on the same Wi-Fi or hotspot. Start on one device and join on the other. No server or relay is used. Only share codes with your intended device.</p><div className="row wrap"><button aria-label="CREATE OFFER" onClick={()=>void offer()} disabled={typeof RTCPeerConnection==='undefined'}>START ON THIS DEVICE</button><button aria-label="JOIN WITH OFFER" className="secondary" onClick={()=>{setMode('answer');setInput('');setStatus('Scan the code shown on the first device.');}}>JOIN FROM THIS DEVICE</button></div></>}
- {receiveCode&&<><button className="secondary" disabled={scanning||!navigator.mediaDevices?.getUserMedia} onClick={()=>void scanCode()}>SCAN CODE</button><details><summary>Paste a pairing code instead</summary><label>{mode==='offer'?'REPLY CODE':'OFFER CODE'}<textarea value={input} onChange={e=>setInput(e.target.value)} maxLength={32000}/></label></details></>}
+ {mode==='idle'&&<><p>Put both devices on the same Wi-Fi or hotspot. Start on one device and join on the other. No server or relay is used. This is same-network Wi-Fi, not Wi-Fi Direct. Only share codes with your intended device.</p><div className="row wrap"><button aria-label="CREATE OFFER" onClick={()=>void offer()} disabled={typeof RTCPeerConnection==='undefined'}>START ON THIS DEVICE</button><button aria-label="JOIN WITH OFFER" className="secondary" onClick={()=>{setMode('answer');setInput('');setStatus('Scan the code shown on the first device.');}}>JOIN FROM THIS DEVICE</button></div></>}
+ {receiveCode&&<><button className="secondary" disabled={scanning||!navigator.mediaDevices?.getUserMedia} onClick={()=>void scanCode()}>SCAN CODE</button><button className="secondary" disabled={!!audioMode||!navigator.mediaDevices?.getUserMedia} onClick={()=>wifiSound('listen')}>LISTEN FOR CODE</button><details><summary>Paste a pairing code instead</summary><label>{mode==='offer'?'REPLY CODE':'OFFER CODE'}<textarea value={input} onChange={e=>setInput(e.target.value)} maxLength={32000}/></label></details></>}
  {scanInfo&&scanning&&<p className="meta">{scanInfo}</p>}<video className="local-preview" ref={video} hidden={!scanning} playsInline muted autoPlay/>{scanning&&<button className="secondary" onClick={endScan}>STOP SCANNING</button>}
- {showCode&&<>{qr?<figure><img src={qr} alt="Local connection pairing QR"/>{code.length>300&&<figcaption>Keep the other device pointed here while the QR cycles through its parts.</figcaption>}</figure>:<p className="meta">If no QR appears, share the text code below.</p>}<details><summary>Share the text code instead</summary><label>YOUR PAIRING CODE<textarea value={code} readOnly onFocus={e=>e.target.select()}/></label><button className="secondary" onClick={()=>void navigator.clipboard?.writeText(code).then(()=>setStatus('Pairing code copied.'),()=>setStatus('Select and copy the code above.'))}>COPY CODE</button></details></>}
+ {showCode&&<>{qr?<figure><img src={qr} alt="Local connection pairing QR"/>{code.length>300&&<figcaption>Keep the other device pointed here while the QR cycles through its parts.</figcaption>}</figure>:<p className="meta">If no QR appears, share the text code below.</p>}<div className="row wrap"><button className="secondary" disabled={!!audioMode} onClick={()=>wifiSound('play')}>PLAY CODE</button><span className="meta">Audible pairing only · about {Math.max(1,Math.ceil(Math.ceil((code.length-6)/60)*8/60))} min for this code.</span></div><details><summary>Share the text code instead</summary><label>YOUR PAIRING CODE<textarea value={code} readOnly onFocus={e=>e.target.select()}/></label><button className="secondary" onClick={()=>void navigator.clipboard?.writeText(code).then(()=>setStatus('Pairing code copied.'),()=>setStatus('Select and copy the code above.'))}>COPY CODE</button></details></>}
  {mode==='offer'&&code&&!showReply&&<button onClick={()=>{setShowReply(true);setInput('');setStatus('Scan the reply shown on the other device.');}}>READY TO SCAN THE REPLY</button>}
  {mode==='offer'&&showReply&&<button className="secondary" onClick={()=>{endScan();setShowReply(false);setStatus('Showing your code again.');}}>SHOW MY CODE AGAIN</button>}
+ {audioMode&&<div><progress aria-label="Sound pairing progress" max={Math.max(audioProgress.total,1)} value={audioProgress.total?audioProgress.done:undefined}/><button className="secondary" onClick={()=>{stopAudio();setStatus('Sound pairing stopped.');}}>STOP SOUND</button></div>}
  {mode==='linked'&&progress.total>0&&<><progress aria-label="Incoming Wi-Fi transfer" max={progress.total} value={progress.n}/><p className="meta">Received {progress.n}/{progress.total} bytes.</p></>}
  {mode!=='idle'&&<button className="secondary" onClick={()=>{clear();setMode('idle');setCode('');setInput('');setStatus('Connection closed.');}}>CLOSE CONNECTION</button>}
  {status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undo()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}
