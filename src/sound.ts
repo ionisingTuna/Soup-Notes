@@ -125,9 +125,9 @@ export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'s
     if(rx<0||tx<0)throw new Error('Could not start sound');
     const id=resume?.id??Array.from(crypto.getRandomValues(new Uint8Array(3)),n=>n.toString(16).padStart(2,'0')).join('');
     const wireNote=await packSoundNote(note);if(closed)return;
-    pair=pairSound(note,id,{status,progress,checkpoint,quality,readyToPlay:listenBeforeTalk,done:text=>{stop();void unpackSoundNote(text).then(done,()=>fail('Could not read the compressed note. No changes made.'));},fail:text=>{stop();fail(text);},play:(text,fast,audible,turbo)=>new Promise<void>((resolve,reject)=>{
+    pair=pairSound(note,id,{status,progress,checkpoint,quality,readyToPlay:listenBeforeTalk,done:text=>{stop();void unpackSoundNote(text).then(done,()=>fail('Could not read the compressed note. No changes made.'));},fail:text=>{stop();fail(text);},play:(text,fast,audible,turbo,level=12)=>new Promise<void>((resolve,reject)=>{
       if(closed)return resolve();
-      const encoded=g.encode(tx,text,quiet&&!audible&&text.startsWith('SN2')?(turbo?g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_FASTEST:fast?g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_FAST:g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_NORMAL):slow?g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL:g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_FAST,18);
+      const encoded=g.encode(tx,text,quiet&&!audible&&text.startsWith('SN2')?(turbo?g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_FASTEST:fast?g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_FAST:g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_NORMAL):slow?g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL:g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_FAST,level);
       if(!encoded?.length)return reject(new Error('Could not encode tone'));
       // Reset the decoder between turns so our own tone tail never enters its state.
       if(rx>=0){g.free(rx);rx=-1;}

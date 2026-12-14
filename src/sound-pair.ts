@@ -1,7 +1,7 @@
 import { Assembly, makeFrames,chunkBytes,pairedChunkBytes } from './sound-protocol.ts';
 import {noteFingerprint,type SoundCheckpoint} from './sound-checkpoint.ts';
 
-type Hooks = {readyToPlay?:()=>Promise<void>;play:(text:string,fast?:boolean,audible?:boolean,turbo?:boolean)=>Promise<void>;status:(text:string)=>void; progress:(dir:'send'|'receive',n:number,total:number)=>void; done:(text:string)=>void; fail:(msg:string)=>void; checkpoint?:(value:SoundCheckpoint)=>void;quality?:(verified:number,total:number)=>void};
+type Hooks = {readyToPlay?:()=>Promise<void>;play:(text:string,fast?:boolean,audible?:boolean,turbo?:boolean,level?:number)=>Promise<void>;status:(text:string)=>void; progress:(dir:'send'|'receive',n:number,total:number)=>void; done:(text:string)=>void; fail:(msg:string)=>void; checkpoint?:(value:SoundCheckpoint)=>void;quality?:(verified:number,total:number)=>void};
 const hex=(n:number)=>n.toString(16).padStart(4,'0');
 export function pairSound(note:string,id:string,h:Hooks,random=Math.random,options:{resume?:SoundCheckpoint;quiet?:boolean;slow?:boolean;wireNote?:string;wireVersion?:3|4|5|6}={}) {
   const wire=options.wireNote??note, version=options.wireVersion??2;
@@ -12,7 +12,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
   const audibleFlag=0x8000;
   let audible=options.quiet===false;
   const switchAudible=()=>{if(!audible){audible=true;h.status('Quiet data stalled. Switching this sync to audible…');}};
-  let turn=0, firstPass=false, cleanIncoming=0;
+  let turn=0, firstPass=false, cleanIncoming=0, payloadLevel=12, pairingLevel=12, controlRetries=0;
   let retryTimer:ReturnType<typeof setTimeout>|undefined;
   let timer:ReturnType<typeof setTimeout>|undefined, deadline:ReturnType<typeof setTimeout>|undefined;
   let received=new Assembly(size), incoming='';
@@ -22,7 +22,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
   function fail(message:string){if(stopped)return;stop();h.fail(message);}
   function timeout(ms:number){clearTimeout(deadline);deadline=setTimeout(()=>fail('The other device stopped responding. No changes made.'),ms);}
   function checkpoint(){if(peer)h.checkpoint?.({id,peer,outgoing,quiet:!!options.quiet,slow:!!options.slow,role:isFirst?'first':'second',received:[...receivedFrames.values()],sent:[...sent],touched:Date.now()});}
-  async function play(text:string,fast=false,turbo=false){const slot=turn;if(stopped)return;await h.readyToPlay?.();if(stopped||slot!==turn||playing)return;playing=true;try{await h.play(text,fast,audible,turbo);}finally{playing=false;}}
+  async function play(text:string,fast=false,turbo=false,level=12){const slot=turn;if(stopped)return;await h.readyToPlay?.();if(stopped||slot!==turn||playing)return;playing=true;try{await h.play(text,fast,audible,turbo,level);}finally{playing=false;}}
   const pause=(ms:number)=>new Promise<void>(yes=>setTimeout(yes,ms));
   const control=(kind:string,to=peer,a=frames.length,b=0)=>`SP${version}${kind}${id}${to}${hex(a)}${hex(b)}${wireFingerprint}`;
   async function send(first:boolean,from:number,to:number,repair=false){
@@ -32,7 +32,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
     const cleanReturn=version>=5&&!first&&!repair&&!audible&&cleanIncoming>=2;
     for(let i=from;i<to;i++){
       if(stopped||slot!==turn)return;
-      await play(frames[i],!repair,cleanReturn);
+      await play(frames[i],!repair,cleanReturn,cleanReturn?Math.max(10,payloadLevel-2):payloadLevel);
       if(stopped||slot!==turn)return;
       sent.add(i);checkpoint();h.progress('send',sent.size,frames.length);
       // Keep the full guard before exchanging control, and throughout repairs.
@@ -43,13 +43,13 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
     await play(control('E'));
     if(stopped||slot!==turn)return;
     stage='wait-feedback';h.status('Waiting for the other device to acknowledge…');timeout(45_000);
-    const resend=()=>{retryTimer=setTimeout(async()=>{if(stopped||slot!==turn||stage!=='wait-feedback')return;try{await play(control('E'));if(!stopped&&slot===turn&&stage==='wait-feedback')resend();}catch{fail('Could not retry sound. No changes made.');}},12_000+random()*1600);};
+    const resend=()=>{retryTimer=setTimeout(async()=>{if(stopped||slot!==turn||stage!=='wait-feedback')return;try{await play(control('E'),false,false,Math.min(22,12+4*++controlRetries));if(!stopped&&slot===turn&&stage==='wait-feedback')resend();}catch{fail('Could not retry sound. No changes made.');}},12_000+random()*1600);};
     resend();
   }
   function seek(afterHello=false){timer=setTimeout(async()=>{
     if(stage!=='seek'||stopped)return;
     h.status('Waiting for a clear channel to pair…');
-    try{await play(control(resume?'R':'H',resume?.peer??'000000'));if(stage==='seek'&&!stopped)seek(true);}catch{fail('Could not play the pairing tone.');}
+    try{if(afterHello)pairingLevel=Math.min(22,pairingLevel+4);await play(control(resume?'R':'H',resume?.peer??'000000'),false,false,pairingLevel);if(stage==='seek'&&!stopped)seek(true);}catch{fail('Could not play the pairing tone.');}
   },(afterHello?(resume?11_000:options.quiet?8500:4000):650)+random()*(afterHello?5300:3800));}
   function takeFrame(text:string,report:boolean){
     if(!text.startsWith(`SN2${peer}`)||text.slice(17,25)!==remoteFingerprint)return;
@@ -63,7 +63,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
   function paired(from:string,fingerprint:string,first:boolean,retry:boolean,remoteTotal:number){
     turn++;
     const kept=peer===from?[...receivedFrames.values()]:resume?.peer===from?resume.received:[];
-    peer=from;remoteFingerprint=fingerprint;isFirst=first;resuming=retry;
+    peer=from;controlRetries=0;remoteFingerprint=fingerprint;isFirst=first;resuming=retry;
     incoming='';firstPass=false;cleanIncoming=0;received=new Assembly(size);receivedFrames.clear();
     for(const frame of kept)takeFrame(frame,false);
     h.progress('send',sent.size,frames.length);h.progress('receive',receivedFrames.size,remoteTotal);
@@ -98,14 +98,14 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
         if(id<from){isFirst=true;checkpoint();await send(true,0,resuming?0:frames.length);}
         return;
       }
-      if(kind==='H'&&stage==='wait-first'&&!resuming&&from===peer&&to==='000000'&&!receivedFrames.size&&id>from){timeout(45_000);await pause(850);await play(control('Y'));return;}
+      if(kind==='H'&&stage==='wait-first'&&!resuming&&from===peer&&to==='000000'&&!receivedFrames.size&&id>from){timeout(45_000);await pause(850);pairingLevel=Math.min(22,pairingLevel+4);await play(control('Y'),false,false,pairingLevel);return;}
       if(kind==='Y'&&to===id&&(stage==='seek'||(stage==='wait-first'&&from===peer&&!receivedFrames.size))){
         paired(from,fingerprint,id<from,b===1||resuming||!!resume,a);
         if(isFirst)await send(true,0,resuming?0:frames.length);else stage='wait-first';
         return;
       }
       if(to!==id||from!==peer||fingerprint!==remoteFingerprint)return;
-      if(kind==='Q'&&stage==='wait-feedback'&&a<b&&b<=frames.length){if(useAudible)switchAudible();await send(isFirst,a,b,true);return;}
+      if(kind==='Q'&&stage==='wait-feedback'&&a<b&&b<=frames.length){if(useAudible)switchAudible();payloadLevel=Math.min(24,payloadLevel+4);await send(isFirst,a,b,true);return;}
       if(kind==='E'&&stage==='linger'){await pause(1050);await play(control('A'));return;}
       if(kind==='E'&&(stage==='wait-first'||stage==='wait-reply')){
         const initial=stage==='wait-first';

@@ -1,10 +1,13 @@
-import { useEffect,useRef,useState } from 'react';
+import { lazy,Suspense,useEffect,useRef,useState } from 'react';
 import QRCode from 'qrcode';
 import { testPing,syncSound } from './sound';
 import {clearSoundCheckpoint,loadSoundCheckpoint,noteFingerprint,resumeLifetime,saveSoundCheckpoint,type SoundCheckpoint} from './sound-checkpoint';
 import { pairedChunkBytes as chunkBytes } from './sound-protocol';
 
+const CameraSync=lazy(()=>import('./CameraSync'));
+
 export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:string;undoSync:()=>boolean;preview:(text:string)=>void;receiveComplete:(text:string)=>string;download:()=>void}) {
+  const [camera,setCamera]=useState(false);
   const [saved,setSaved]=useState(loadSoundCheckpoint);
   const [offerAudible,setOfferAudible]=useState(false);
   const [status,setStatus]=useState('');
@@ -64,7 +67,9 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     <details><summary>Text and QR</summary><div className="row wrap small"><button className="secondary" disabled={!note} onClick={()=>void share()}>SHARE .TXT</button><button className="secondary" disabled={!note || bytes>600} onClick={()=>{if(qr?.note===note){setQr(null);return;}void QRCode.toDataURL(note,{errorCorrectionLevel:'M',width:300,margin:4}).then(url=>setQr({note,url})).catch(()=>setStatus('Could not make a QR code. Use Share .txt instead.'));}}>{qr?.note===note?'HIDE QR':'SHOW QR'}</button></div>
     {qr?.note===note && <figure><img src={qr.url} width="300" height="300" alt="QR code containing the note as plain text"/><figcaption>Scan with a reader that supports plain-text QR, then paste the text on the other device. Anyone who scans it can read the note.</figcaption></figure>}
     <label>PASTE FROM ANOTHER DEVICE<textarea aria-label="Paste transferred note" value={paste} onChange={e=>setPaste(e.target.value)} maxLength={120000} spellCheck={false} autoComplete="off"/></label><button className="secondary" disabled={!paste.trim()} onClick={()=>preview(paste)}>PREVIEW PASTED NOTE</button></details>
-    <details open onToggle={e=>{if(!e.currentTarget.open && current.current){current.current.stop();current.current=null;setActive(false);setStatus('Sound paused. Resume Sync to reconnect.');}}}><summary>Sound</summary><p>Put the devices close together and press Sync on both. Use the latest version on both devices. Each takes a turn sending. Short audible tones pair and confirm. Quiet tones carry your note. If chunks are missed, this sync can switch to audible. The next sync starts quiet again. Sound is unencrypted.</p>
+    <div className="row wrap"><button className="secondary" aria-pressed={!camera} onClick={()=>setCamera(false)}>SOUND</button><button className="secondary" aria-pressed={camera} onClick={()=>{if(current.current){current.current.stop();current.current=null;setActive(false);setStatus('Sound paused.');}setCamera(true);}}>CAMERA</button></div>
+    {camera?<Suspense fallback={<p>Opening camera tools…</p>}><CameraSync note={note} complete={receiveComplete} undo={undoSync}/></Suspense>:<>
+    <details open onToggle={e=>{if(!e.currentTarget.open && current.current){current.current.stop();current.current=null;setActive(false);setStatus('Sound paused. Resume Sync to reconnect.');}}}><summary>Sound</summary><p>Put the devices close together and press Sync on both. Use the latest version on both devices. Each takes a turn sending. Short audible tones pair and confirm. Quiet tones carry your note. If chunks are missed, this sync can switch to audible. The next sync starts quiet again. Tones start soft and get louder only if a retry is needed. Sound is unencrypted.</p>
     <div className="row wrap"><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>both()}>SYNC BOTH DEVICES</button>{saved&&!active&&<><button onClick={()=>{const checkpoint=loadSoundCheckpoint();if(checkpoint?.quiet)both(false,checkpoint);else if(checkpoint){discard();setStatus('That audible-only attempt ended. Start a new Sync on both devices.');}else{discard();setStatus('Saved progress expired. Start a new sync.');}}}>RESUME SYNC</button><button className="secondary" onClick={()=>{discard();setStatus('Saved sync discarded. No changes made.');}}>DISCARD PROGRESS</button></>}{active&&<button className="secondary" onClick={stop}>CANCEL SOUND</button>}</div>
     {active&&<section aria-label="Overall sync progress" className="sync-live">
       <p className="meta">Connection: {quality?`${Math.round(100*quality.verified/quality.total)}% · ${quality.verified} of ${quality.total} incoming chunks received on first pass`:'measuring incoming chunks…'}</p>
@@ -78,5 +83,5 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     </details>
     <p className="meta">{bytes ? `${bytes.toLocaleString()} bytes · ${estimate} of sound per device before compression, plus pairing and retries. ` : ''}QR supports up to 600 bytes. For long notes, text transfer is faster.</p>
     {(['send','receive'] as const).map(mode=>{const p=progress[mode];return p&&<div key={mode} role="group" aria-label={`Sound ${mode} progress`}><progress aria-label={`Sound ${mode} progress`} value={p.count} max={p.total}/><p className="meta">{mode==='send'?'SENT':'RECEIVED'} {p.count} / {p.total} CHUNKS</p></div>;})}</details>
-    {status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undoSync()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}{offerAudible&&!active&&<div><p>Some speakers or microphones filter quiet tones. On both devices, choose audible to start a fresh sync.</p><button onClick={()=>both(true)}>RETRY WITH AUDIBLE SOUND</button></div>}</section>;
+    {status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undoSync()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}{offerAudible&&!active&&<div><p>Some speakers or microphones filter quiet tones. On both devices, choose audible to start a fresh sync.</p><button onClick={()=>both(true)}>RETRY WITH AUDIBLE SOUND</button></div>}</>}</section>;
 }
