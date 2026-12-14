@@ -3,6 +3,7 @@ import ColourSync from './ColourSync';
 import { lazy,Suspense,useEffect,useRef,useState } from 'react';
 import QRCode from 'qrcode';
 import { testPing,syncSound } from './sound';
+import { testBands } from './sound-test';
 import {clearSoundCheckpoint,loadSoundCheckpoint,noteFingerprint,resumeLifetime,saveSoundCheckpoint,type SoundCheckpoint} from './sound-checkpoint';
 import { pairedChunkBytes as chunkBytes } from './sound-protocol';
 
@@ -32,6 +33,7 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
   const done=Math.min(total,(progress.send?.count??0)+(progress.receive?.count??0));
   const eta=pace!==undefined&&total>done?Math.max(5,Math.ceil((total-done)*pace/5)*5):undefined;
   const [qr,setQr]=useState<{note:string;url:string}|null>(null);
+  const [diag,setDiag]=useState('');
   const [paste,setPaste]=useState('');
   const current=useRef<{stop:()=>void;ready:Promise<void>}|null>(null);
   const bytes=new TextEncoder().encode(note).length;
@@ -85,6 +87,9 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
       <p className="meta">Interrupted sync keeps verified chunks on this device for 30 minutes. Reopen and tap Resume Sync. If the other device stopped too, tap Resume there as well. Incomplete transfers never change your note.</p>
       <p>Note data uses high tones, around 17–19 kHz. Some people can hear them, and some devices filter them out.</p>
       <button className="secondary" disabled={active} onClick={()=>void testPing(true).then(()=>setStatus('Played a one-second high tone. Use Sync to test decoding on both devices.')).catch(()=>setStatus('Could not play the test tone.'))}>PLAY TEST PING</button>
+      <button className="secondary" disabled={active} onClick={()=>{setDiag('');void testBands(setDiag).then(setDiag).catch(()=>setDiag('Connection test needs microphone permission. Nothing was measured.'));}}>TEST CONNECTION</button>
+      {diag&&<><pre className="meta" style={{whiteSpace:'pre-wrap'}}>{diag}</pre>{diag.includes('kHz:')&&<button className="secondary" onClick={()=>void navigator.clipboard?.writeText(diag).then(()=>setStatus('Test report copied. Paste it anywhere.')).catch(()=>setStatus('Could not copy. Select the report text and copy it by hand.'))}>COPY REPORT</button>}</>}
+      <p className="meta">Test Connection plays short tones in each sync band and checks what this device hears. Run it on both devices and compare.</p>
     </details>
     <p className="meta">{bytes ? `${bytes.toLocaleString()} bytes · ${estimate} of sound per device before compression, plus pairing and retries. ` : ''}QR supports up to 600 bytes. For long notes, text transfer is faster.</p>
     {(['send','receive'] as const).map(mode=>{const p=progress[mode];return p&&<div key={mode} role="group" aria-label={`Sound ${mode} progress`}><progress aria-label={`Sound ${mode} progress`} value={p.count} max={p.total}/><p className="meta">{mode==='send'?'SENT':'RECEIVED'} {p.count} / {p.total} CHUNKS</p></div>;})}</details>
