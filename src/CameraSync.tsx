@@ -18,8 +18,11 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
  const [audioProgress,setAudioProgress]=useState<Partial<Record<'send'|'receive',{n:number;t:number}>>>({});
  const [audioQuality,setAudioQuality]=useState<number>();
  const run=useRef<{stop:()=>void}|null>(null);
- const [active,setActive]=useState(false),[status,setStatus]=useState(''),[progress,setProgress]=useState({count:0,total:0,eta:0}),[rear,setRear]=useState(false),[preview,setPreview]=useState(false),[compact,setCompact]=useState(false),[same,setSame]=useState(false);
+ const [active,setActive]=useState(false),[status,setStatus]=useState(''),[progress,setProgress]=useState({count:0,total:0,eta:0}),[rear,setRear]=useState(false),[preview,setPreview]=useState(true),[compact,setCompact]=useState(false),[same,setSame]=useState(false);
  const [hasPair,setHasPair]=useState(false);
+ const [aim,setAim]=useState<{hint:string;locked:boolean}>({hint:'',locked:false});
+ const [torch,setTorch]=useState(false);
+ const streamRef=useRef<MediaStream|undefined>(undefined);
  useEffect(()=>{if(!mixed)try{setHasPair(!!readPair(localStorage,localDeviceId(localStorage)));}catch{/* full Camera Sync works without a saved pair */}},[mixed]);
  useEffect(()=>{
   const area=codeArea.current,panel=screen.current;if(!active||!area||!panel)return;
@@ -37,7 +40,7 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
  useEffect(()=>{const hidden=()=>{if(document.hidden&&run.current){run.current.stop();setActive(false);setStatus('Camera Sync stopped when the app was hidden. Start again on both devices.');}};document.addEventListener('visibilitychange',hidden);return()=>{document.removeEventListener('visibilitychange',hidden);run.current?.stop();};},[]);
  async function start(role:'first'|'second'='first'){
   if(run.current)return;
-  setScanInfo('');setAudioProgress({});setAudioQuality(undefined);setAudioInfo('');setPreview(false);setActive(true);setStatus('Opening camera…');setProgress({count:0,total:0,eta:0});
+  setScanInfo('');setAudioProgress({});setAudioQuality(undefined);setAudioInfo('');setActive(true);setStatus('Opening camera…');setProgress({count:0,total:0,eta:0});
   let closed=false,cameraFailed=false,soundFailed=!mixed,merged=false, winner='', audio:ReturnType<typeof syncSound>|undefined, stream:MediaStream|undefined, clock:number|undefined, scan:number|undefined, timeout:number|undefined, linger:number|undefined, mixedLimit:number|undefined;
   function stopCamera(){clearInterval(clock);clearInterval(scan);clearTimeout(timeout);clearTimeout(linger);stream?.getTracks().forEach(t=>t.stop());if(video.current)video.current.srcObject=null;}
   function stop(){closed=true;stopCamera();clearTimeout(mixedLimit);audio?.stop();run.current=null;}
@@ -129,14 +132,27 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
     setProgress({count:incoming.count,total:incoming.total,eta:Math.ceil((incoming.total-incoming.count)*gap/1000)});
     if(part.text!==undefined){decoding=true;try{const text=await unpackSoundNote(part.text);if(closed)return;incomingText=text;incomingDigest=part.digest;reportAt=performance.now();setStatus(turns&&role==='second'?'Turn 2: showing your note.':'Incoming note verified. Waiting for the other device to verify yours…');finish();}catch{fail('Could not verify the scanned note. Nothing merged.');}finally{decoding=false;}}
    }
+   let wasLocked=false,noReadSince=performance.now();
+   const guide=(found:boolean,position?:{x:number;y:number;size:number})=>{
+    const now=performance.now();
+    if(found){noReadSince=0;
+     if(position){const dx=position.x-.5,dy=position.y-.5,locked=Math.abs(dx)<.15&&Math.abs(dy)<.15&&position.size>.28;
+      const hint=position.size<.24?'Move closer':Math.abs(dx)>.18?(dx>0?'Move left':'Move right'):Math.abs(dy)>.18?(dy>0?'Move up':'Move down'):locked?'Locked':'Nearly there';
+      if(locked&&!wasLocked){try{navigator.vibrate?.(30);}catch{/* optional */}}
+      wasLocked=locked;setAim(old=>old.hint===hint&&old.locked===locked?old:{hint,locked});return;}}
+    if(!found){if(!noReadSince)noReadSince=now;if(now-noReadSince>4000)setAim(old=>old.hint.startsWith('Centre')?old:{hint:'Centre the square code in the frame. Laying the phones face to face can help.',locked:false});wasLocked=false;}
+   };
    scan=window.setInterval(async()=>{
     if(closed||reading||view.readyState<2||!view.videoWidth)return;
     reading=true;try{const r=multiple?await multiple(view):await single(view).then(x=>({...x,codes:x.found?[x.found]:[]}));if(closed)return;
+     guide(r.codes.length>0,(r as {position?:{x:number;y:number;size:number}}).position);
      for(const code of r.codes)await accept(code);
      if(r.codes.length||r.frame%3===1)setScanInfo(`${r.frame} frames · ${r.method} · ${r.codes.length?r.codes.length+' QR read this frame':'no readable QR yet'}`);
      if(seenAt&&performance.now()-seenAt>2200)setProgress(old=>old.eta?{...old,eta:0}:old);
     }catch{setScanInfo('Camera is open but frames could not be read.');}finally{reading=false;}
    },190);
+   streamRef.current=stream;
+   if(torch)try{const track=stream.getVideoTracks()[0] as MediaStreamTrack&{applyConstraints:(c:object)=>Promise<void>};void track.applyConstraints({advanced:[{torch:true}]}).catch(()=>setStatus('Torch is unavailable on this device.'));}catch{/* optional */}
    show();clock=window.setInterval(show,grid?680:480);
    timeout=window.setTimeout(()=>fail('Camera Sync timed out. Nothing merged. Try again, Sound or .txt.'),Math.min(20*60_000,Math.max(90_000,outgoing.frames.length*720+45_000)));
    setStatus('Looking for the other device’s QR…');
@@ -148,8 +164,9 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
   {!mixed&&!turns&&hasPair&&<label><input type="checkbox" checked={same} disabled={active} onChange={e=>setSame(e.target.checked)}/> Same device as last time? Try sending only new lines.</label>}
   {!navigator.mediaDevices?.getUserMedia&&<p>Camera access is unavailable here. Use Sound or .txt instead.</p>}
   <dialog ref={screen} className="camera-full" aria-label="Camera Sync full screen" onCancel={e=>{e.preventDefault();run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>
-    <div className="camera-full-tools"><button className="secondary" onClick={()=>{run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>{mixed?'STOP SYNC':'STOP CAMERA'}</button><button className="secondary" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{preview?'HIDE PREVIEW':'SHOW PREVIEW'}</button><button className="secondary" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'LARGER QR':'SMALLER QR'}</button></div>
-    <div className="camera-full-code" ref={codeArea}><div className="camera-qr-size" style={{width:qrSize,height:qrSize}}><canvas ref={qr} aria-label="Outgoing QR code"/>{grid&&[0,1,2,3].map(i=><canvas key={i} ref={el=>{tiles.current[i]=el;}} aria-label={`Outgoing QR tile ${i+1}`}/>)}</div><video className={preview?'camera-visible':'camera-hidden'} muted playsInline autoPlay ref={video} aria-label="Camera preview"/></div>
+    <div className="camera-full-tools"><button className="secondary" onClick={()=>{run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>{mixed?'STOP SYNC':'STOP CAMERA'}</button><button className="secondary" aria-pressed={torch} onClick={()=>setTorch(t=>{const next=!t;try{const track=streamRef.current?.getVideoTracks()[0] as (MediaStreamTrack&{applyConstraints:(c:object)=>Promise<void>})|undefined;void track?.applyConstraints({advanced:[{torch:next}]}).catch(()=>setStatus('Torch is unavailable on this device.'));}catch{/* optional */}return next;})}>TORCH</button><button className="secondary" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{preview?'HIDE PREVIEW':'SHOW PREVIEW'}</button><button className="secondary" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'LARGER QR':'SMALLER QR'}</button></div>
+    <div className="camera-full-code" ref={codeArea}><div className="camera-qr-size" style={{width:qrSize,height:qrSize}}><canvas ref={qr} aria-label="Outgoing QR code"/>{grid&&[0,1,2,3].map(i=><canvas key={i} ref={el=>{tiles.current[i]=el;}} aria-label={`Outgoing QR tile ${i+1}`}/>)}</div><video className={preview?'camera-visible':'camera-hidden'} muted playsInline autoPlay ref={video} aria-label="Camera preview"/>
+    {preview&&<div className={aim.locked?'camera-aim locked':'camera-aim'} aria-hidden="true"><div className="camera-aim-box"/>{aim.hint&&<p className="camera-aim-hint">{aim.hint}</p>}</div>}</div>
     <div className="camera-full-status"><progress aria-label="Camera sync progress" max={Math.max(progress.total,1)} value={progress.total?progress.count:undefined}/>
     {scanInfo&&<p className="meta">{scanInfo}</p>}
     {mixed&&<p className="meta">Sound: {audioInfo||'Opening microphone…'} {audioProgress.send&&audioProgress.receive?` · ${audioProgress.send.n+audioProgress.receive.n}/${audioProgress.send.t+audioProgress.receive.t} chunks`:''}{audioQuality!==undefined?` · ${audioQuality}% first pass`:''}</p>}

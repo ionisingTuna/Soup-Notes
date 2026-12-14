@@ -13,8 +13,11 @@ export function qrScanner(){
   ctx.drawImage(video,(video.videoWidth-w)/2,(video.videoHeight-h)/2,w,h,0,0,canvas.width,canvas.height);
   if(detector)try{const found=(await detector.detect(canvas))[0]?.rawValue;if(found)return {frame,method:'device detector',found};}catch{detector=undefined;}
   const img=ctx.getImageData(0,0,canvas.width,canvas.height);
-  const found=jsQR(img.data,img.width,img.height,{inversionAttempts:frame%5===0?'attemptBoth':'dontInvert'})?.data;
-  return {frame,method:'jsQR',found};
+  const read=jsQR(img.data,img.width,img.height,{inversionAttempts:frame%5===0?'attemptBoth':'dontInvert'});
+  const found=read?.data;
+  const loc=read?.location;
+  const position=loc?{x:(loc.topLeftCorner.x+loc.bottomRightCorner.x)/2/canvas.width,y:(loc.topLeftCorner.y+loc.bottomRightCorner.y)/2/canvas.height,size:Math.hypot(loc.bottomRightCorner.x-loc.topLeftCorner.x,loc.bottomRightCorner.y-loc.topLeftCorner.y)/Math.hypot(canvas.width,canvas.height)}:undefined;
+  return {frame,method:'jsQR',found,position};
  };
 }
 
