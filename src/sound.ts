@@ -88,7 +88,7 @@ export async function testPing(quiet=false){
 }
 
 import { pairSound } from './sound-pair';
-export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'send'|'receive',n:number,total:number)=>void, done:(s:string)=>void, fail:(s:string)=>void, slow=false, quiet=false, resume?:SoundCheckpoint, checkpoint?:(value:SoundCheckpoint)=>void) {
+export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'send'|'receive',n:number,total:number)=>void, done:(s:string)=>void, fail:(s:string)=>void, slow=false, quiet=false, resume?:SoundCheckpoint, checkpoint?:(value:SoundCheckpoint)=>void,quality?:(verified:number,total:number)=>void) {
   // Clock the modem's sample stream faster in quiet mode, moving its tone band up.
   // Both peers use the same rate; the browser resamples to physical hardware.
   const context=audioContext(quiet?54000:48000);
@@ -109,7 +109,7 @@ export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'s
     const nearBand=(data:Float32Array)=>{
       // About one bin per modem width, limited to the active tone band.
       const low=quiet?17250:1650, high=quiet?19300:3850, step=100;
-      for(let f=low;f<=high;f+=step){
+      for(const [lo,hi] of quiet?[[low,high],[1800,4400]]:[[low,high]])for(let f=lo;f<=hi;f+=step){
         const w=2*Math.PI*f/context.sampleRate, coeff=2*Math.cos(w);let a=0,b=0;
         for(let i=0;i<data.length;i++){const v=data[i]+coeff*a-b;b=a;a=v;}
         if((a*a+b*b-coeff*a*b)/(data.length*data.length)>0.0000015)return true;
@@ -125,16 +125,16 @@ export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'s
     if(rx<0||tx<0)throw new Error('Could not start sound');
     const id=resume?.id??Array.from(crypto.getRandomValues(new Uint8Array(3)),n=>n.toString(16).padStart(2,'0')).join('');
     const wireNote=await packSoundNote(note);if(closed)return;
-    pair=pairSound(note,id,{status,progress,checkpoint,readyToPlay:listenBeforeTalk,done:text=>{stop();void unpackSoundNote(text).then(done,()=>fail('Could not read the compressed note. No changes made.'));},fail:text=>{stop();fail(text);},play:(text,fast)=>new Promise<void>((resolve,reject)=>{
+    pair=pairSound(note,id,{status,progress,checkpoint,quality,readyToPlay:listenBeforeTalk,done:text=>{stop();void unpackSoundNote(text).then(done,()=>fail('Could not read the compressed note. No changes made.'));},fail:text=>{stop();fail(text);},play:(text,fast)=>new Promise<void>((resolve,reject)=>{
       if(closed)return resolve();
-      const encoded=g.encode(tx,text,quiet?(fast?g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_FAST:g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_NORMAL):slow?g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL:g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_FAST,18);
+      const encoded=g.encode(tx,text,quiet&&text.startsWith('SN2')?(fast?g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_FAST:g.ProtocolId.GGWAVE_PROTOCOL_ULTRASOUND_NORMAL):slow?g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_NORMAL:g.ProtocolId.GGWAVE_PROTOCOL_AUDIBLE_FAST,18);
       if(!encoded?.length)return reject(new Error('Could not encode tone'));
       // Reset the decoder between turns so our own tone tail never enters its state.
       if(rx>=0){g.free(rx);rx=-1;}
       const pcm=new Float32Array(new Uint8Array(encoded).buffer), buffer=context.createBuffer(1,pcm.length,context.sampleRate);
       buffer.copyToChannel(pcm,0);const source=context.createBufferSource();playback=source;source.buffer=buffer;source.connect(context.destination);
       source.onended=()=>{source.disconnect();playback=undefined;availableAt=performance.now();if(!closed){rx=g.init(rp);if(rx<0){reject(new Error('Could not resume microphone'));return;}}resolve();};source.start();
-    })},Math.random,{resume,quiet,slow,wireNote,wireVersion:3});
+    })},Math.random,{resume,quiet,slow,wireNote,wireVersion:4});
     const capture=new AudioWorkletNode(context,'soup-capture');
     capture.port.onmessage=({data}:MessageEvent<Float32Array>)=>{
       if(closed||rx<0)return;if(nearBand(data))recentEnergy=performance.now();const packet=g.decode(rx,new Uint8Array(data.buffer));

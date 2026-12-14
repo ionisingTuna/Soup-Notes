@@ -1,14 +1,14 @@
 import { Assembly, makeFrames } from './sound-protocol.ts';
 import {noteFingerprint,type SoundCheckpoint} from './sound-checkpoint.ts';
 
-type Hooks = {readyToPlay?:()=>Promise<void>;play:(text:string,fast?:boolean)=>Promise<void>;status:(text:string)=>void; progress:(dir:'send'|'receive',n:number,total:number)=>void; done:(text:string)=>void; fail:(msg:string)=>void; checkpoint?:(value:SoundCheckpoint)=>void};
+type Hooks = {readyToPlay?:()=>Promise<void>;play:(text:string,fast?:boolean)=>Promise<void>;status:(text:string)=>void; progress:(dir:'send'|'receive',n:number,total:number)=>void; done:(text:string)=>void; fail:(msg:string)=>void; checkpoint?:(value:SoundCheckpoint)=>void;quality?:(verified:number,total:number)=>void};
 const hex=(n:number)=>n.toString(16).padStart(4,'0');
-export function pairSound(note:string,id:string,h:Hooks,random=Math.random,options:{resume?:SoundCheckpoint;quiet?:boolean;slow?:boolean;wireNote?:string;wireVersion?:3}={}) {
+export function pairSound(note:string,id:string,h:Hooks,random=Math.random,options:{resume?:SoundCheckpoint;quiet?:boolean;slow?:boolean;wireNote?:string;wireVersion?:3|4}={}) {
   const wire=options.wireNote??note, version=options.wireVersion??2;
   const frames=wire?makeFrames(wire,id):[], outgoing=noteFingerprint(note), wireFingerprint=noteFingerprint(wire), resume=options.resume;
   const stageNames=['seek','wait-first','sending-first','wait-reply','sending-reply','wait-feedback','linger','done'] as const;
   let stage:typeof stageNames[number]='seek', peer='', lastAnswer=0, playing=false, stopped=false, isFirst=false, resuming=false, remoteFingerprint='';
-  let turn=0;
+  let turn=0, firstPass=false;
   let retryTimer:ReturnType<typeof setTimeout>|undefined;
   let timer:ReturnType<typeof setTimeout>|undefined, deadline:ReturnType<typeof setTimeout>|undefined;
   let received=new Assembly(), incoming='';
@@ -43,23 +43,30 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
     const part=received.add(new TextEncoder().encode(text));if(!part)return;
     receivedFrames.set(parseInt(text.slice(9,13),16),text);
     if(part.text!==undefined)incoming=part.text;
-    if(report){checkpoint();h.progress('receive',part.received,part.total);timeout(45_000);}
+    if(report){checkpoint();h.progress('receive',part.received,part.total);timeout(45_000);
+      if(stage==='wait-reply'&&incoming&&version===4){clearTimeout(deadline);deadline=setTimeout(()=>void confirmReply().catch(()=>fail('Could not finish sound sync. No changes made.')),9500);}
+    }
   }
   function paired(from:string,fingerprint:string,first:boolean,retry:boolean,remoteTotal:number){
     turn++;
     const kept=peer===from?[...receivedFrames.values()]:resume?.peer===from?resume.received:[];
     peer=from;remoteFingerprint=fingerprint;isFirst=first;resuming=retry;
-    incoming='';received=new Assembly();receivedFrames.clear();
+    incoming='';firstPass=false;received=new Assembly();receivedFrames.clear();
     for(const frame of kept)takeFrame(frame,false);
     h.progress('send',sent.size,frames.length);h.progress('receive',receivedFrames.size,remoteTotal);
     clearTimeout(timer);clearTimeout(retryTimer);checkpoint();h.status('Listening: waiting for the other device…');if(!options.quiet)timeout(45_000);
     else{clearTimeout(deadline);deadline=setTimeout(()=>fail('Quiet tones did not get a reply. Retry with audible sound on both devices.'),27_000);}
   }
   function finish(){stage='done';stop();h.done(incoming);}
+  async function confirmReply(){
+    if(stage!=='wait-reply'||stopped)return;
+    stage='linger';clearTimeout(deadline);h.status('Note verified. Confirming with the other device…');await pause(850);
+    await play(control('A'));if(!stopped&&stage==='linger')deadline=setTimeout(finish,22_000);
+  }
   async function receive(packet: Int8Array|Uint8Array){
     if(stopped||playing)return;
     const text=new TextDecoder().decode(packet);
-    const c=text.startsWith(`SP${version}`)?text.slice(3).match(/^([HRYEQKA])([0-9a-f]{6})([0-9a-f]{6})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{8})$/):null;
+    const c=text.startsWith(`SP${version}`)?text.slice(3).match(/^([HRYEQKAD])([0-9a-f]{6})([0-9a-f]{6})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{8})$/):null;
     if(c){
       const [,kind,from,to,firstField,lastField,fingerprint]=c,a=parseInt(firstField,16),b=parseInt(lastField,16);
       if(from===id||a>6000||b>6000||resume&&from!==resume.peer)return;
@@ -88,25 +95,26 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
       if(kind==='E'&&stage==='linger'){await pause(1050);await play(control('A'));return;}
       if(kind==='E'&&(stage==='wait-first'||stage==='wait-reply')){
         const initial=stage==='wait-first';
+        if(a&&!firstPass&&!resuming){firstPass=true;h.quality?.(receivedFrames.size,a);}
         if(a&&!incoming){
           const start=Array.from({length:a},(_,i)=>i).find(i=>!receivedFrames.has(i));
           if(start===undefined)return fail('Some sound chunks could not be verified. No changes made.');
           let end=start+1;while(end<a&&!receivedFrames.has(end))end++;
           timeout(45_000);await pause(850);await play(control('Q',peer,start,end));return;
         }
-        h.progress('receive',a,a);clearTimeout(deadline);await pause(850);
-        if(initial){await play(control('K'));if(!stopped)await send(false,0,resuming?0:frames.length);return;}
-        stage='linger';
-        await play(control('A'));
-        // Keep listening long enough to acknowledge the sender's retry.
-        // The completed note is passed to the app once, not on each reply.
-        if(!stopped)deadline=setTimeout(finish,22_000);
-        return;
+        h.progress('receive',a,a);clearTimeout(deadline);
+        if(initial){await pause(850);await play(control('K'));if(!stopped)await send(false,0,resuming?0:frames.length);return;}
+        await confirmReply();return;
       }
       if(kind==='K'&&stage==='wait-feedback'&&isFirst){clearTimeout(retryTimer);stage='wait-reply';h.status('Listening: receiving the other note…');timeout(45_000);return;}
-      if(kind==='A'&&stage==='wait-feedback'&&!isFirst){finish();}
+      if(kind==='D'&&version===4&&stage==='linger'){finish();return;}
+      if(kind==='A'&&stage==='wait-feedback'&&!isFirst){
+        if(version===4){stage='done';clear();await pause(850);await play(control('D'));}
+        if(!stopped)finish();
+      }
       return;
     }
+    if(version===4&&stage==='wait-feedback'&&isFirst&&text.startsWith(`SN2${peer}`)&&text.slice(17,25)===remoteFingerprint){clearTimeout(retryTimer);stage='wait-reply';h.status('Listening: receiving the other note…');}
     if(stage==='wait-first'||stage==='wait-reply')takeFrame(text,true);
   }
   function start(){h.status(resume?'Looking for the same device…':'Looking for another device…');if(options.quiet){deadline=setTimeout(()=>fail('Quiet tones did not pair. Retry with audible sound on both devices.'),25_000);}else timeout(45_000);seek();}

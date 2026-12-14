@@ -11,6 +11,7 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
   const [active,setActive]=useState(false);
   const [progress,setProgress]=useState<Partial<Record<'send'|'receive',{count:number;total:number}>>>({});
   const lastChunk=useRef<Partial<Record<'send'|'receive',{count:number;at:number}>>>({});
+  const [quality,setQuality]=useState<{verified:number;total:number}>();
   const [pace,setPace]=useState<number>();
   function trackChunk(dir:'send'|'receive',count:number,total:number){
     const prior=lastChunk.current[dir], now=performance.now();
@@ -44,12 +45,12 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     if(resume&&resume.outgoing!==noteFingerprint(note)){discard();setStatus('Your note changed since this sync. Start a new sync to send the latest lines.');return;}
     if(!resume)discard();
     const useQuiet=!audible;
-    setOfferAudible(false);setProgress({});setPace(undefined);lastChunk.current={};setActive(true);setStatus('Opening microphone…');
+    setOfferAudible(false);setProgress({});setQuality(undefined);setPace(undefined);lastChunk.current={};setActive(true);setStatus('Opening microphone…');
     const complete=(msg:string)=>{current.current=null;setActive(false);setStatus(msg);};
     try {
       const op=syncSound(note,setStatus,trackChunk,text=>{
         discard();complete(text?receiveComplete(text):'Both transfers finished. No incoming lines.');
-      },message=>{complete(message);if(useQuiet)setOfferAudible(true);},false,useQuiet,resume,checkpoint=>{if(saveSoundCheckpoint(checkpoint))setSaved(checkpoint);});
+      },message=>{complete(message);if(useQuiet)setOfferAudible(true);},false,useQuiet,resume,checkpoint=>{if(saveSoundCheckpoint(checkpoint))setSaved(checkpoint);},(verified,total)=>setQuality({verified,total}));
       current.current=op;void op.ready.catch(()=>{if(current.current===op){complete('Could not open sound sync. Check microphone permission or use text.');if(useQuiet)setOfferAudible(true);}});
     } catch {complete('This sound mode is unavailable in this browser.');if(useQuiet)setOfferAudible(true);}
   }
@@ -63,15 +64,16 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     <details><summary>Text and QR</summary><div className="row wrap small"><button className="secondary" disabled={!note} onClick={()=>void share()}>SHARE .TXT</button><button className="secondary" disabled={!note || bytes>600} onClick={()=>{if(qr?.note===note){setQr(null);return;}void QRCode.toDataURL(note,{errorCorrectionLevel:'M',width:300,margin:4}).then(url=>setQr({note,url})).catch(()=>setStatus('Could not make a QR code. Use Share .txt instead.'));}}>{qr?.note===note?'HIDE QR':'SHOW QR'}</button></div>
     {qr?.note===note && <figure><img src={qr.url} width="300" height="300" alt="QR code containing the note as plain text"/><figcaption>Scan with a reader that supports plain-text QR, then paste the text on the other device. Anyone who scans it can read the note.</figcaption></figure>}
     <label>PASTE FROM ANOTHER DEVICE<textarea aria-label="Paste transferred note" value={paste} onChange={e=>setPaste(e.target.value)} maxLength={120000} spellCheck={false} autoComplete="off"/></label><button className="secondary" disabled={!paste.trim()} onClick={()=>preview(paste)}>PREVIEW PASTED NOTE</button></details>
-    <details open onToggle={e=>{if(!e.currentTarget.open && current.current){current.current.stop();current.current=null;setActive(false);setStatus('Sound paused. Resume Sync to reconnect.');}}}><summary>Sound</summary><p>Put the devices close together and press Sync on both. Use the latest version on both devices. Each takes a turn sending. Sync starts with quiet tones. Sound is unencrypted and may still be heard.</p>
-    <div className="row wrap"><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>both()}>SYNC BOTH DEVICES</button>{saved&&!active&&<><button onClick={()=>{const checkpoint=loadSoundCheckpoint();if(checkpoint?.quiet)both(false,checkpoint);else if(checkpoint){discard();setStatus('That audible attempt ended. Start a new quiet Sync on both devices.');}else{discard();setStatus('Saved progress expired. Start a new sync.');}}}>RESUME SYNC</button><button className="secondary" onClick={()=>{discard();setStatus('Saved sync discarded. No changes made.');}}>DISCARD PROGRESS</button></>}{active&&<button className="secondary" onClick={stop}>CANCEL SOUND</button>}</div>
+    <details open onToggle={e=>{if(!e.currentTarget.open && current.current){current.current.stop();current.current=null;setActive(false);setStatus('Sound paused. Resume Sync to reconnect.');}}}><summary>Sound</summary><p>Put the devices close together and press Sync on both. Use the latest version on both devices. Each takes a turn sending. Short audible tones pair and confirm. Quiet tones carry your note. Sound is unencrypted.</p>
+    <div className="row wrap"><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>both()}>SYNC BOTH DEVICES</button>{saved&&!active&&<><button onClick={()=>{const checkpoint=loadSoundCheckpoint();if(checkpoint?.quiet)both(false,checkpoint);else if(checkpoint){discard();setStatus('That audible-only attempt ended. Start a new Sync on both devices.');}else{discard();setStatus('Saved progress expired. Start a new sync.');}}}>RESUME SYNC</button><button className="secondary" onClick={()=>{discard();setStatus('Saved sync discarded. No changes made.');}}>DISCARD PROGRESS</button></>}{active&&<button className="secondary" onClick={stop}>CANCEL SOUND</button>}</div>
     {active&&<section aria-label="Overall sync progress" className="sync-live">
+      <p className="meta">Connection: {quality?`${Math.round(100*quality.verified/quality.total)}% · ${quality.verified} of ${quality.total} incoming chunks received on first pass`:'measuring incoming chunks…'}</p>
       <progress aria-label="Sync progress" max={Math.max(1,total)} value={totalsKnown?(total?done:1):undefined}/>
       <p className="meta">{!totalsKnown?'Pairing… No time estimate yet.':total===done?'All chunks transferred. Waiting for confirmation…':<>{done} / {total} chunks transferred{eta===undefined?' · Measuring transfer speed…':` · About ${eta<60?`${eta} sec`:`${Math.floor(eta/60)} min${eta%60?` ${eta%60} sec`:''}`} of transfer left`}</>}</p>
     </section>}
     <details><summary>Sound options</summary>
       <p className="meta">Interrupted sync keeps verified chunks on this device for 30 minutes. Reopen and tap Resume Sync. If the other device stopped too, tap Resume there as well. Incomplete transfers never change your note.</p>
-      <p>Quiet sync uses high tones, around 17–19 kHz. Some people can hear them, and some devices filter them out.</p>
+      <p>Note data uses high tones, around 17–19 kHz. Some people can hear them, and some devices filter them out.</p>
       <button className="secondary" disabled={active} onClick={()=>void testPing(true).then(()=>setStatus('Played a one-second high tone. Use Sync to test decoding on both devices.')).catch(()=>setStatus('Could not play the test tone.'))}>PLAY TEST PING</button>
     </details>
     <p className="meta">{bytes ? `${bytes.toLocaleString()} bytes · ${estimate} of sound per device before compression, plus pairing and retries. ` : ''}QR supports up to 600 bytes. For long notes, text transfer is faster.</p>
