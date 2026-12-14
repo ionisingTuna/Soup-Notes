@@ -53,7 +53,7 @@ try {
   await mode('ASK');await field('Question').fill('When is lou birthday');await button('ASK').click();await p.locator('.answer-text').getByText('23 december',{exact:true}).waitFor();
   await p.getByRole('button',{name:/Jump to source: lou birthday 23 december/}).waitFor();
   assert.ok(requests.every(r=>!r.url.includes('/models/')));
-  await button('UNDO').click();
+  await mode('ADD');await more();await button('UNDO').click();await mode('ASK');
   await ctx.setOffline(true);await button('SET UP OFFLINE AI').click();await p.getByText(/Saved AI files are unavailable offline/).waitFor({timeout:15000});await ctx.setOffline(false);
   await button('RETRY SETUP').click();await button('STOP AI').click();await p.getByText('Stopped. Your note is unchanged.').waitFor();
   await button('SET UP OFFLINE AI').click();await button('SUGGEST QUESTIONS').waitFor({timeout:85000});
@@ -65,12 +65,12 @@ try {
   assert.match(await ask('How tall is Mount Everest?'),/couldn't find enough evidence/i);
   assert.match(await ask('Who should I email about Friday?'),/Sam/);
   await p.getByRole('button',{name:/Jump to source:.*Email Sam/}).click();
-  assert.equal(await p.evaluate(()=>document.activeElement?.tagName),'LI');await button('BACK TO ANSWER').click();assert.match(await p.evaluate(()=>document.activeElement?.getAttribute('aria-label')),/Jump to source/);
-  await more();await button('USE MARKERS').click();await p.getByLabel('2 uses',{exact:true}).waitFor();
+  assert.equal(await p.evaluate(()=>document.activeElement?.tagName),'LI');await button('BACK TO ANSWER').click();await p.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')?.startsWith('Jump to source'));
+  await mode('ADD');await more();await button('USE MARKERS').click();await p.getByLabel('2 uses',{exact:true}).waitFor();
   await button('RANK BY USE').click();await button('NOTES').click();assert.deepEqual(await lines(),[a,c]);await button('UNDO').click();assert.deepEqual(await lines(),[a,c]);
   for(const line of ['Desk location: North room','Desk location: South room']){await mode('ADD');await field('New line').fill(line);await mode('ADD');await field('New line').press('Enter');}
   assert.match(await ask('What is the desk location?'),/may disagree/);
-  await button('UNDO').click();await button('UNDO').click();
+  await mode('ADD');await more();await button('UNDO').click();await button('UNDO').click();
   await p.close();const requestCutoff=requests.length;await ctx.setOffline(true);
   const cold=await ctx.newPage();await cold.goto(new URL('?capture=1',url).href);
   assert.deepEqual(await lines(cold),[a,c]); assert.equal(await field('New line',cold).evaluate(el=>document.activeElement===el),true);
@@ -78,7 +78,7 @@ try {
   assert.match(await ask('Where is the library card?',cold),/red folder/);
   await cold.getByText('Recent answers on this tab',{exact:true}).click();assert.equal(await cold.locator('.answer-log .answer').count(),2);
   await button('DISMISS ANSWER LOG',cold).click();
-  await button('SAVE ANSWER TO NOTE',cold).click();await more(cold);assert.match((await lines(cold)).at(-1),/\[\d{4}-\d{2}-\d{2}\] in the red folder/);await button('UNDO',cold).click();
+  await button('SAVE ANSWER TO NOTE',cold).click();await mode('ADD',cold);await more(cold);assert.match((await lines(cold)).at(-1),/\[\d{4}-\d{2}-\d{2}\] in the red folder/);await button('UNDO',cold).click();
   await button(`Actions for: ${c}`,cold).click();await button('ASK ABOUT THIS LINE',cold).click();assert.match(await ask('When does the workshop start?',cold),/couldn't find enough evidence/);await button('ASK WHOLE NOTE',cold).click();
   await mode('ADD',cold);await field('New line',cold).fill('mila birthday 23 december');await mode('ADD',cold);await field('New line',cold).press('Enter');
   for(const q of ['when is milas birthday',"when is mila's birthday",'milas birthday','mila birthday?','birthday mila']) {
@@ -86,14 +86,14 @@ try {
     await cold.getByRole('button',{name:/Jump to source: mila birthday 23 december/}).waitFor();
   }
   assert.match(await ask('when is rex birthday',cold),/couldn't find enough evidence/);
-  await more(cold);await button('UNDO',cold).click();
+  await mode('ADD',cold);await more(cold);await button('UNDO',cold).click();
   const longNote=Array.from({length:179},(_,i)=>`Synthetic inventory bin ${i} contains a spare marker.`).concat('The library card is in the red folder.').join('\n');
   await cold.locator('input[accept="text/plain,.txt"]').setInputFiles({name:'large.txt',mimeType:'text/plain',buffer:Buffer.from(longNote)});
   await button('CHOOSE REPLACE INSTEAD',cold).click();await button('REPLACE NOTE',cold).click();
   const started=Date.now();
   assert.match(await ask('Where is the library card?',cold),/red folder/);
   console.log(`180-line offline scan: ${Date.now()-started} ms`);
-  await more(cold);await button('UNDO',cold).click();
+  await mode('ADD',cold);await more(cold);await button('UNDO',cold).click();
   await more(cold);const backup=cold.getByText('Backup and share',{exact:true});if(!await backup.evaluate(el=>el.parentElement.open))await backup.click();const downloading=cold.waitForEvent('download');await button('DOWNLOAD .TXT',cold).click();
   assert.equal(await readFile(await (await downloading).path(),'utf8'),[a,b,c].join('\n'));
   await mode('ADD',cold);await field('New line',cold).fill('Added entirely offline.');await mode('ADD',cold);await field('New line',cold).press('Enter');await cold.reload();assert.equal((await lines(cold)).at(-1),'Added entirely offline.');
