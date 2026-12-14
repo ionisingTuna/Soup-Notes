@@ -45,12 +45,13 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
     if(part.text!==undefined)incoming=part.text;
     if(report){checkpoint();h.progress('receive',part.received,part.total);timeout(45_000);}
   }
-  function paired(from:string,fingerprint:string,first:boolean,retry:boolean){
+  function paired(from:string,fingerprint:string,first:boolean,retry:boolean,remoteTotal:number){
     turn++;
     const kept=peer===from?[...receivedFrames.values()]:resume?.peer===from?resume.received:[];
     peer=from;remoteFingerprint=fingerprint;isFirst=first;resuming=retry;
     incoming='';received=new Assembly();receivedFrames.clear();
     for(const frame of kept)takeFrame(frame,false);
+    h.progress('send',sent.size,frames.length);h.progress('receive',receivedFrames.size,remoteTotal);
     clearTimeout(timer);clearTimeout(retryTimer);checkpoint();h.status('Listening: waiting for the other device…');if(!options.quiet)timeout(45_000);
     else{clearTimeout(deadline);deadline=setTimeout(()=>fail('Quiet tones did not get a reply. Retry with audible sound on both devices.'),27_000);}
   }
@@ -66,7 +67,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
         const retry=kind==='R'||!!resume;
         if(retry&&peer===from&&Date.now()-lastAnswer<15_000)return;
         if(retry)lastAnswer=Date.now();
-        paired(from,fingerprint,false,retry);stage='wait-first';
+        paired(from,fingerprint,false,retry,a);stage='wait-first';
         const offer=turn;
         // No common wall clock is needed. Acknowledgement and quiet guards
         // define turn boundaries. Stagger crossed replies by stable device ID.
@@ -78,7 +79,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
       }
       if(kind==='H'&&stage==='wait-first'&&!resuming&&from===peer&&to==='000000'&&!receivedFrames.size&&id>from){timeout(45_000);await pause(850);await play(control('Y'));return;}
       if(kind==='Y'&&to===id&&(stage==='seek'||(stage==='wait-first'&&from===peer&&!receivedFrames.size))){
-        paired(from,fingerprint,id<from,b===1||resuming||!!resume);
+        paired(from,fingerprint,id<from,b===1||resuming||!!resume,a);
         if(isFirst)await send(true,0,resuming?0:frames.length);else stage='wait-first';
         return;
       }
