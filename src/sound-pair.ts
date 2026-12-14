@@ -79,7 +79,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
   async function receive(packet: Int8Array|Uint8Array){
     if(stopped||playing)return;
     const text=new TextDecoder().decode(packet);
-    const c=text.startsWith(`SP${version}`)?text.slice(3).match(/^([HRYEQKAD])([0-9a-f]{6})([0-9a-f]{6})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{8})$/):null;
+    const c=text.startsWith(`SP${version}`)?text.slice(3).match(/^([HRYEQKADP])([0-9a-f]{6})([0-9a-f]{6})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{8})$/):null;
     if(c){
       const [,kind,from,to,firstField,lastField,fingerprint]=c,a=parseInt(firstField,16), field=parseInt(lastField,16), b=version>=5?field&~audibleFlag:field;
       const useAudible=version>=5&&!!(field&audibleFlag);
@@ -106,7 +106,8 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
       }
       if(to!==id||from!==peer||fingerprint!==remoteFingerprint)return;
       if(kind==='Q'&&stage==='wait-feedback'&&a<b&&b<=frames.length){if(useAudible)switchAudible();payloadLevel=Math.min(24,payloadLevel+4);await send(isFirst,a,b,true);return;}
-      if(kind==='E'&&stage==='linger'){await pause(1050);await play(control('A'));return;}
+      if(kind==='P'&&version===7&&stage==='wait-feedback'){finish();return;}
+      if(kind==='E'&&stage==='linger'){await pause(1050);await play(control(version===7&&!frames.length?'P':'A'));return;}
       if(kind==='E'&&(stage==='wait-first'||stage==='wait-reply')){
         const initial=stage==='wait-first';
         if(a&&!firstPass&&!resuming){firstPass=true;if(receivedFrames.size===a)cleanIncoming=a;h.quality?.(receivedFrames.size,a);}
@@ -120,6 +121,11 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
           timeout(45_000);await pause(850);await play(control('Q',peer,start,end|(version>=5&&audible?audibleFlag:0)));return;
         }
         h.progress('receive',a,a);clearTimeout(deadline);
+        if(version===7&&!frames.length&&a&&incoming){
+          stage='linger';h.status('Code verified. Confirming receipt…');
+          await pause(850);await play(control('P'));await pause(1200);await play(control('P'),false,false,16);
+          if(!stopped)finish();return;
+        }
         if(initial){await pause(850);await play(control('K',peer,frames.length,version>=5&&audible?audibleFlag:0));if(!stopped)await send(false,0,resuming?0:frames.length);return;}
         await confirmReply();return;
       }
