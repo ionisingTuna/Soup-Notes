@@ -52,7 +52,7 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
      if(closed)return;apply(text,'Sound');setAudioInfo('Sound verified.');
      if(cameraFailed)finishMode(winner);
      else mixedLimit=window.setTimeout(()=>finishMode(winner),15_000);
-    },failSound,false,true,undefined,undefined,(n,t)=>setAudioQuality(Math.round(n/t*100)));
+    },failSound,false,'high',undefined,undefined,(n,t)=>setAudioQuality(Math.round(n/t*100)));
     void audio.ready.catch(failSound);
    }catch{failSound();}
   }

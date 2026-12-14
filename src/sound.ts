@@ -88,10 +88,12 @@ export async function testPing(quiet=false){
 }
 
 import { pairSound } from './sound-pair';
-export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'send'|'receive',n:number,total:number)=>void, done:(s:string)=>void, fail:(s:string)=>void, slow=false, quiet=false, resume?:SoundCheckpoint, checkpoint?:(value:SoundCheckpoint)=>void,quality?:(verified:number,total:number)=>void, pairingOnly=false) {
-  // Clock the modem's sample stream faster in quiet mode, moving its tone band up.
+export type SoundBand='high'|'mid'|'audible';
+export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'send'|'receive',n:number,total:number)=>void, done:(s:string)=>void, fail:(s:string)=>void, slow=false, band:SoundBand='high', resume?:SoundCheckpoint, checkpoint?:(value:SoundCheckpoint)=>void,quality?:(verified:number,total:number)=>void, pairingOnly=false) {
+  const quiet=band!=='audible';
+  // Clock the modem's sample stream faster in the high band, moving its tones up.
   // Both peers use the same rate; the browser resamples to physical hardware.
-  const context=audioContext(quiet?54000:48000);
+  const context=audioContext(band==='high'?54000:48000);
   let closed=false, stream:MediaStream|undefined, dispose:(()=>void)|undefined, pair:ReturnType<typeof pairSound>|undefined;
   let playback:AudioBufferSourceNode|undefined;
   const stop=()=>{if(closed)return;closed=true;pair?.stop();stream?.getTracks().forEach(t=>t.stop());try{playback?.stop();}catch{/* already ended */}dispose?.();void context.close();};
@@ -108,7 +110,7 @@ export function syncSound(note:string, status:(s:string)=>void, progress:(dir:'s
     let recentEnergy=performance.now(), availableAt=performance.now();
     const nearBand=(data:Float32Array)=>{
       // About one bin per modem width, limited to the active tone band.
-      const low=quiet?17250:1650, high=quiet?19300:3850, step=100;
+      const low=band==='high'?17250:band==='mid'?14000:1650, high=band==='high'?19300:band==='mid'?17500:3850, step=100;
       for(const [lo,hi] of quiet?[[low,high],[1800,4400]]:[[low,high]])for(let f=lo;f<=hi;f+=step){
         const w=2*Math.PI*f/context.sampleRate, coeff=2*Math.cos(w);let a=0,b=0;
         for(let i=0;i<data.length;i++){const v=data[i]+coeff*a-b;b=a;a=v;}

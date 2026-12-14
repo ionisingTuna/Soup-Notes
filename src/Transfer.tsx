@@ -2,7 +2,7 @@ import LanSync from './LanSync';
 import ColourSync from './ColourSync';
 import { lazy,Suspense,useEffect,useRef,useState } from 'react';
 import QRCode from 'qrcode';
-import { testPing,syncSound } from './sound';
+import { testPing,syncSound,type SoundBand } from './sound';
 import { testBands } from './sound-test';
 import {clearSoundCheckpoint,loadSoundCheckpoint,noteFingerprint,resumeLifetime,saveSoundCheckpoint,type SoundCheckpoint} from './sound-checkpoint';
 import { pairedChunkBytes as chunkBytes } from './sound-protocol';
@@ -50,19 +50,29 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
   useEffect(()=>{if(!saved||active)return;const timer=setTimeout(()=>{clearSoundCheckpoint();setSaved(null);},Math.max(0,saved.touched+resumeLifetime-Date.now()));return ()=>clearTimeout(timer);},[active,saved]);
   function discard(){clearSoundCheckpoint();setSaved(null);setOfferAudible(false);}
   function stop(){current.current?.stop();current.current=null;discard();setActive(false);setStatus('Sound canceled. No changes made.');}
-  function both(audible=false, resume?:SoundCheckpoint){
+  const bands:SoundBand[]=['high','mid','audible'];
+  const bandKey='soup-notes:sound-band';
+  const bandName=(band:SoundBand)=>band==='high'?'Quiet high':band==='mid'?'Quiet mid':'Audible';
+  function both(startIndex?:number, resume?:SoundCheckpoint){
     if(current.current)return;
     if(resume&&resume.outgoing!==noteFingerprint(note)){discard();setStatus('Your note changed since this sync. Start a new sync to send the latest lines.');return;}
     if(!resume)discard();
-    const useQuiet=!audible;
-    setOfferAudible(false);setProgress({});setQuality(undefined);setPace(undefined);lastChunk.current={};setActive(true);setStatus('Opening microphone…');
+    let stored:string|null=null;try{stored=localStorage.getItem(bandKey);}catch{/* default band */}
+    const index=startIndex??Math.max(0,bands.indexOf(stored==='mid'||stored==='audible'?stored:'high'));
+    const band=bands[index];
+    setOfferAudible(false);setProgress({});setQuality(undefined);setPace(undefined);lastChunk.current={};setActive(true);setStatus(`Opening microphone… ${bandName(band)} tones.`);
     const complete=(msg:string)=>{current.current=null;setActive(false);setStatus(msg);};
     try {
       const op=syncSound(note,setStatus,trackChunk,text=>{
-        discard();complete(text?receiveComplete(text):'Both transfers finished. No incoming lines.');
-      },message=>{complete(message);if(useQuiet)setOfferAudible(true);},false,useQuiet,resume,checkpoint=>{if(saveSoundCheckpoint(checkpoint))setSaved(checkpoint);},(verified,total)=>setQuality({verified,total}));
-      current.current=op;void op.ready.catch(()=>{if(current.current===op){complete('Could not open sound sync. Check microphone permission or use text.');if(useQuiet)setOfferAudible(true);}});
-    } catch {complete('This sound mode is unavailable in this browser.');if(useQuiet)setOfferAudible(true);}
+        discard();try{localStorage.setItem(bandKey,band);}catch{/* cache is optional */}
+        complete(text?receiveComplete(text):'Both transfers finished. No incoming lines.');
+      },message=>{complete(message);
+        const moved=(lastChunk.current.send?.count??0)+(lastChunk.current.receive?.count??0);
+        if(!moved&&index<bands.length-1){setStatus(`${bandName(band)} tones got no reply. Trying ${bandName(bands[index+1])} tones…`);setTimeout(()=>{if(!current.current)both(index+1);},1000);}
+        else if(band!=='audible')setOfferAudible(true);
+      },false,band,resume,checkpoint=>{if(saveSoundCheckpoint(checkpoint))setSaved(checkpoint);},(verified,total)=>setQuality({verified,total}));
+      current.current=op;void op.ready.catch(()=>{if(current.current===op){complete('Could not open sound sync. Check microphone permission or use text.');if(band!=='audible')setOfferAudible(true);}});
+    } catch {complete('This sound mode is unavailable in this browser.');if(band!=='audible')setOfferAudible(true);}
   }
   async function share(){
     const file=new File([note],'soup-notes.txt',{type:'text/plain'});
@@ -76,8 +86,8 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     <label>PASTE FROM ANOTHER DEVICE<textarea aria-label="Paste transferred note" value={paste} onChange={e=>setPaste(e.target.value)} maxLength={120000} spellCheck={false} autoComplete="off"/></label><button className="secondary" disabled={!paste.trim()} onClick={()=>preview(paste)}>PREVIEW PASTED NOTE</button></details>
     <div className="row wrap">{(['sound','camera','mixed','colour','wifi','grid','turns'] as const).map(option=><button key={option} className="secondary" aria-pressed={mode===option} onClick={()=>changeMode(option)}>{option==='wifi'?'WI-FI':option==='grid'?'CAMERA ×4':option==='turns'?'TAKE TURNS':option.toUpperCase()}</button>)}</div>
     {camera?<Suspense fallback={<p>Opening camera tools…</p>}>{mode==='wifi'?<LanSync note={note} complete={receiveComplete} undo={undoSync}/>:mode==='colour'?<ColourSync note={note} complete={receiveComplete} undo={undoSync}/>:<CameraSync key={mode} grid={mode==='grid'||mode==='turns'} turns={mode==='turns'} mixed={mode==='mixed'} note={note} complete={receiveComplete} undo={undoSync}/>}</Suspense>:<>
-    <details open onToggle={e=>{if(!e.currentTarget.open && current.current){current.current.stop();current.current=null;setActive(false);setStatus('Sound paused. Resume Sync to reconnect.');}}}><summary>Sound</summary><p>Put the devices close together and press Sync on both. Use the latest version on both devices. Each takes a turn sending. Short audible tones pair and confirm. Quiet tones carry your note. If chunks are missed, this sync can switch to audible. The next sync starts quiet again. Tones start soft and get louder only if a retry is needed. Sound is unencrypted.</p>
-    <div className="row wrap"><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>both()}>SYNC BOTH DEVICES</button>{saved&&!active&&<><button onClick={()=>{const checkpoint=loadSoundCheckpoint();if(checkpoint?.quiet)both(false,checkpoint);else if(checkpoint){discard();setStatus('That audible-only attempt ended. Start a new Sync on both devices.');}else{discard();setStatus('Saved progress expired. Start a new sync.');}}}>RESUME SYNC</button><button className="secondary" onClick={()=>{discard();setStatus('Saved sync discarded. No changes made.');}}>DISCARD PROGRESS</button></>}{active&&<button className="secondary" onClick={stop}>CANCEL SOUND</button>}</div>
+    <details open onToggle={e=>{if(!e.currentTarget.open && current.current){current.current.stop();current.current=null;setActive(false);setStatus('Sound paused. Resume Sync to reconnect.');}}}><summary>Sound</summary><p>Put the devices close together and press Sync on both. Use the latest version on both devices. Each takes a turn sending. The app tries quiet high tones first and steps down to mid, then audible, on its own until the other device hears it. It remembers the band that worked for next time. Tones start soft and get louder only if a retry is needed. Sound is unencrypted.</p>
+    <div className="row wrap"><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>both()}>SYNC BOTH DEVICES</button>{saved&&!active&&<><button onClick={()=>{const checkpoint=loadSoundCheckpoint();if(checkpoint?.quiet)both(undefined,checkpoint);else if(checkpoint){discard();setStatus('That audible-only attempt ended. Start a new Sync on both devices.');}else{discard();setStatus('Saved progress expired. Start a new sync.');}}}>RESUME SYNC</button><button className="secondary" onClick={()=>{discard();setStatus('Saved sync discarded. No changes made.');}}>DISCARD PROGRESS</button></>}{active&&<button className="secondary" onClick={stop}>CANCEL SOUND</button>}</div>
     {active&&<section aria-label="Overall sync progress" className="sync-live">
       <p className="meta">Connection: {quality?`${Math.round(100*quality.verified/quality.total)}% · ${quality.verified} of ${quality.total} incoming chunks received on first pass`:'measuring incoming chunks…'}</p>
       <progress aria-label="Sync progress" max={Math.max(1,total)} value={totalsKnown?(total?done:1):undefined}/>
@@ -93,5 +103,5 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     </details>
     <p className="meta">{bytes ? `${bytes.toLocaleString()} bytes · ${estimate} of sound per device before compression, plus pairing and retries. ` : ''}QR supports up to 600 bytes. For long notes, text transfer is faster.</p>
     {(['send','receive'] as const).map(mode=>{const p=progress[mode];return p&&<div key={mode} role="group" aria-label={`Sound ${mode} progress`}><progress aria-label={`Sound ${mode} progress`} value={p.count} max={p.total}/><p className="meta">{mode==='send'?'SENT':'RECEIVED'} {p.count} / {p.total} CHUNKS</p></div>;})}</details>
-    {status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undoSync()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}{offerAudible&&!active&&<div><p>Some speakers or microphones filter quiet tones. On both devices, choose audible to start a fresh sync.</p><button onClick={()=>both(true)}>RETRY WITH AUDIBLE SOUND</button></div>}</>}</section>;
+    {status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undoSync()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}{offerAudible&&!active&&<div><p>Some speakers or microphones filter quiet tones. On both devices, choose audible to start a fresh sync.</p><button onClick={()=>both(2)}>RETRY WITH AUDIBLE SOUND</button></div>}</>}</section>;
 }

@@ -68,7 +68,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
     for(const frame of kept)takeFrame(frame,false);
     h.progress('send',sent.size,frames.length);h.progress('receive',receivedFrames.size,remoteTotal);
     clearTimeout(timer);clearTimeout(retryTimer);checkpoint();h.status('Listening: waiting for the other device…');if(!options.quiet)timeout(45_000);
-    else{clearTimeout(deadline);deadline=setTimeout(()=>fail('Quiet tones did not get a reply. Retry with audible sound on both devices.'),27_000);}
+    else{clearTimeout(deadline);deadline=setTimeout(()=>fail('Quiet tones did not get a reply.'),15_000);}
   }
   function finish(){stage='done';stop();h.done(incoming);}
   async function confirmReply(){

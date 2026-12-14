@@ -69,7 +69,7 @@ export default function LanSync({note,complete,undo}:{note:string;complete:(note
     stopAudio();if(role==='play'){setStatus('Pairing code received by the other device.');return;}
     const kind=raw.slice(0,3);if(!['SLC','SLZ','SLP'].includes(kind)){setStatus('Heard sound, but not a Wi-Fi pairing code.');return;}
     setInput((kind==='SLC'?slim:kind==='SLZ'?zipped:prefix)+raw.slice(3));setStatus('Wi-Fi code received. Continuing automatically…');
-   },fail,false,true,undefined,undefined,undefined,true);
+   },fail,false,'high',undefined,undefined,undefined,true);
    setStatus(role==='play'?'Pairing with the listening device…':'Listening. On the other device, tap Play Code.');
    void acoustic.current.ready.catch(fail);
   }catch{fail();}
