@@ -29,7 +29,7 @@ const url=process.env.SOUP_URL ?? 'http://localhost:4173/';
 const browser=await chromium.launch({channel:process.env.SOUP_CHROME || 'chrome',args:['--use-fake-device-for-media-stream',`--use-file-for-fake-audio-capture=${file}`]});
 try {
  const ctx=await browser.newContext({permissions:['microphone']});const p=await ctx.newPage();await p.goto(url);await p.waitForFunction(()=>!!navigator.serviceWorker.controller);await ctx.setOffline(true);await p.reload();
- await p.getByText('MORE / TRANSFER, PRINT, HELP',{exact:true}).click();await p.getByText('Sound transfer (experimental)',{exact:true}).click();await p.getByRole('button',{name:'RECEIVE: USES MICROPHONE'}).click();
+ await p.getByText('MORE',{exact:true}).click();await p.getByText('Sound transfer (experimental)',{exact:true}).click();await p.getByRole('button',{name:'RECEIVE: USES MICROPHONE'}).click();
  const preview=p.getByRole('region',{name:'Preview imported lines'});await preview.waitFor({timeout:18000});assert.equal(await preview.locator('pre').textContent(),text);
  assert.equal(await p.locator('.lines li').count(),0);await p.getByRole('button',{name:'REPLACE NOTE'}).click();assert.equal(await p.locator('.lines li').count(),3);await p.getByText('RECEIVED 2 / 2 CHUNKS').waitFor();
  await p.getByRole('button',{name:'SEND: PLAYS SOUND'}).click();await p.getByText(/Finished playing/).waitFor({timeout:22000});await p.getByText('SENT 2 / 2 CHUNKS').waitFor();

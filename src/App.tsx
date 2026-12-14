@@ -1,3 +1,5 @@
+import { birthdayAnswer } from './birthdays';
+import release from '../public/release.json';
 import { AiError, describeFailure } from './ai-errors';
 import { useEffect, useRef, useState } from 'react';
 import { BackupTools } from './BackupTools';
@@ -12,6 +14,7 @@ import { changeTick, key, maxChars, maxLines, newLine, parseText, plainLine, ran
 function setting(name: string) { try { return localStorage.getItem(name); } catch { return null; } }
 function setSetting(name: string, value: string) { try { localStorage.setItem(name, value); } catch { /* still usable this session */ } }
 const megabytes = (n: number) => (n / 1_000_000).toFixed(0);
+const isTask = (line: Line) => /^\[[xX ]\]\s/.test(line.text);
 const done = (line: Line) => /^\[[xX]\]\s/.test(line.text);
 const stale = (line: Line, now: number) => !!line.touched && now - Date.parse(line.touched) >= 90 * 86_400_000;
 const sampleLines = ['The workshop starts at 10:30 on Tuesday.', '[ ] Email Sam about Friday.', 'The library card is in the red folder.'];
@@ -34,10 +37,12 @@ export default function App() {
   const [filter, setFilter] = useState('');
   const [dueOnly,setDueOnly]=useState(false);
   const [countAnswer,setCountAnswer]=useState('');
+  const [view,setView]=useState<'notes'|'todos'>('notes');
   const [tasksOnly, setTasksOnly] = useState(false);
   const [editing, setEditing] = useState<{ id: string; text: string; date?: string } | null>(null);
   const [size, setSize] = useState(() => setting('soup-text-size') ?? 'normal');
   const [setup, setSetup] = useState(() => setting('soup-ai-ready-v3') === 'yes');
+  const [newVersion,setNewVersion]=useState('');
   const [shell, setShell] = useState(() => !!navigator.serviceWorker?.controller);
   const [ai, setAi] = useState<AiStatus>({ kind: 'idle' });
   const [busy, setBusy] = useState(false);
@@ -90,6 +95,22 @@ export default function App() {
       }
     }
     window.visualViewport?.addEventListener('resize',keyboardViewport);
+    async function checkVersion(){
+      if(document.hidden||!navigator.onLine)return;
+      try {
+        const response=await fetch(new URL('release.json',document.baseURI),{cache:'no-store'});
+        if(!response.ok)return;
+        const {version:remote}=await response.json();
+        if(typeof remote==='string' && remote!==release.version){
+          const registration=await navigator.serviceWorker?.getRegistration();
+          await registration?.update().catch(()=>{});
+          setNewVersion(remote);
+        }
+      } catch { /* Older offline shell or transient network. */ }
+    }
+    const update=()=>void checkVersion();
+    update();
+    document.addEventListener('visibilitychange',update);
     function controlled() { setShell(!!navigator.serviceWorker?.controller); }
     window.addEventListener('storage', sync);
     const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('soup-reset'):null;
@@ -110,6 +131,7 @@ export default function App() {
       window.clearTimeout(resume);
       removeEventListener('scroll',rememberScroll);
       document.removeEventListener('visibilitychange',rememberOnHide);
+      document.removeEventListener('visibilitychange',update);
       window.visualViewport?.removeEventListener('resize',keyboardViewport);
 
       navigator.serviceWorker?.removeEventListener('controllerchange', controlled);
@@ -156,8 +178,9 @@ export default function App() {
   }
 
   function add(allowDuplicate = false) {
-    const text = entry.replace(/[\u2028\u2029]/g,' ').trim();
-    if (!text) return;
+    const captured = entry.replace(/[\u2028\u2029]/g,' ').trim();
+    if (!captured) return;
+    const text=view==='todos' && !/^\[[xX ]\]\s/.test(captured)?`[ ] ${captured}`:captured;
     if (!allowDuplicate && data.lines.some(line => line.text === text)) { setDuplicate(true); return; }
     if (commit([...data.lines, newLine(text)])) {
       setEntry(''); setDuplicate(false); setNotice(''); entryRef.current?.focus();
@@ -176,7 +199,7 @@ export default function App() {
     const all = current.current.note.lines;
     if (all.some(line => ids.includes(line.id))) commit(all.map(line => ids.includes(line.id) ? {...line, uses: line.uses + 1, touched:new Date().toISOString()} : line), 'use');
   }
-  function jump(id: string) { setFromAnswer(id); bump([id]); setFilter(''); setTasksOnly(false); setDueOnly(false); setStaleOnly(false); setFocusId(''); setTarget({id,delay:Date.now()}); }
+  function jump(id: string) { const line=data.lines.find(l=>l.id===id);if(line)setView(isTask(line)?'todos':'notes');setFromAnswer(id); bump([id]); setFilter(''); setTasksOnly(false); setDueOnly(false); setStaleOnly(false); setFocusId(''); setTarget({id,delay:Date.now()}); }
   function undo() {
     const snapshot = data.history.at(-1);
     if (snapshot) {
@@ -204,8 +227,18 @@ export default function App() {
   function cancel() {
     ++job.current; inFlight.current = false; cancelAi(); setBusy(false); setAi({kind: 'idle'}); setNotice('Stopped. Your note is unchanged.');
   }
+  const askableLines=data.lines.filter(line=>!line.archiveDivider && (!scope || !data.lines.some(l=>l.id===scope) || line.id===scope));
+  const birthdayFromNote=(q:string)=>birthdayAnswer(q,askableLines.map(line=>({id:line.id,text:plainLine(line)})));
   async function ask(mode: 'setup' | 'ask' | 'suggest', q = question.trim()) {
     if(mode==='ask'){
+      const found=birthdayFromNote(q);
+      if(found){
+        setCountAnswer('');setFromAnswer('');
+        const first=found[0], conflict=first && found.find(l=>l.answer.toLowerCase()!==first.answer.toLowerCase());
+        const result:AnswerResult=!first?{kind:'low'}:conflict?{kind:'conflict',sources:[first.source,conflict.source]}:{kind:'ok',answer:first.answer,sources:[first.source]};
+        if(result.kind==='ok'||result.kind==='conflict')bump(result.sources.map(s=>s.id));
+        setAnswer(result);setAnswerLog(old=>[{q,body:answerText(result)},...old].slice(0,5));return;
+      }
       const counted=lineCount(q,data.lines.filter(line=>!line.archiveDivider&&(!scope||line.id===scope)).map(line=>line.text));
       if(counted){setAnswer(null);setCountAnswer(counted);return;}
     }
@@ -250,7 +283,7 @@ export default function App() {
   weekStart.setHours(0,0,0,0);
   weekStart.setDate(weekStart.getDate() - (weekStart.getDay()+6)%7);
   const doneThisWeek = data.lines.filter(line=>done(line) && !!line.doneAt && Date.parse(line.doneAt)>=weekStart.getTime()).length;
-  const visible = focusId ? open.filter(line=>line.id===focusId) : data.lines.filter(line => (!dueOnly || isDueSoon(line.text,clock)) && (!staleOnly || stale(line, clock)) && (!tasksOnly || open.includes(line)) && (!filter.trim() || matches(plainLine(line),filter)));
+  const visible = focusId ? open.filter(line=>line.id===focusId) : data.lines.filter(line => (view==='todos'?isTask(line):!isTask(line)&&!line.archiveDivider) && (!dueOnly || isDueSoon(line.text,clock)) && (!staleOnly || stale(line, clock)) && (!tasksOnly || open.includes(line)) && (!filter.trim() || matches(plainLine(line),filter)));
   const moveTop = (line: Line) => {
     const rest=data.lines.filter(l=>l.id!==line.id);
     const pins=rest.filter(l=>l.pinned);
@@ -285,7 +318,7 @@ export default function App() {
     if(focusId) {setFocusId('');return;}
     if(!open.length) return;
     const selected=open[Math.floor(Math.random()*open.length)];
-    setTasksOnly(false);setStaleOnly(false);setDueOnly(false);setFilter('');setFocusId(selected.id);
+    setTasksOnly(false);setStaleOnly(false);setDueOnly(false);setFilter('');setView('todos');setFocusId(selected.id);
   }
   function answerText(result:AnswerResult){
     if(result.kind==='ok')return `${result.answer}\n\nSource: ${result.sources[0].text}`;
@@ -325,38 +358,38 @@ export default function App() {
   const filterLabel = focusId ? 'Showing one open to-do' : staleOnly ? 'Showing lines untouched for 90 days' : [dueOnly ? 'due soon or overdue' : '', tasksOnly ? 'open to-dos' : '', filter.trim() ? `matches for “${filter.trim()}”` : ''].filter(Boolean).join(' · ');
   function showAll(){setFilter('');setTasksOnly(false);setFocusId('');setStaleOnly(false);setDueOnly(false);}
   function backToAnswer(id:string){const source=document.getElementById(`source-${id}`);source?.focus({preventScroll:true});source?.scrollIntoView({block:'center'});setFromAnswer('');}
+  function changeView(next:'notes'|'todos'){showAll();setView(next);setRowMenu('');setSelected([]);setMultiple(false);}
   const saveLabel = failure ? 'BROWSER SAVE UNAVAILABLE' : data.updated ? 'SAVED ON THIS DEVICE' : 'NO LINES SAVED YET';
   return (
     <main className={`page text-${size}`} onKeyDown={e=>{ if(!e.altKey || e.ctrlKey || e.metaKey) return; const keys:Record<string,()=>void>={a:()=>entryRef.current?.focus(),f:()=>document.querySelector<HTMLInputElement>('[aria-label="Find in note"]')?.focus(),q:()=>document.querySelector<HTMLInputElement>('[aria-label="Question"]')?.focus(),r:rankNote,u:undo,p:()=>window.print(),s:download};if(keys[e.key.toLowerCase()]){e.preventDefault();keys[e.key.toLowerCase()]();}}}>
-      <header><div className="header-strip">FIELD NOTES / 01 <span>{shell ? 'OFFLINE SHELL READY' : 'BROWSER EDITION'}</span></div><h1>SOUP NOTES</h1><p className="tagline">One note. One line per thing.</p></header>
-      <section className="box" aria-labelledby="capture"><h2 id="capture">01 / ADD A LINE</h2>
+      <header><div className="header-strip">FIELD NOTES / 01 <span>{shell ? 'OFFLINE SHELL READY' : 'BROWSER EDITION'}</span></div><h1>SOUP NOTES</h1></header>
+      {newVersion&&<p className="notice" role="status">New version available. <button className="secondary" onClick={()=>location.reload()}>RELOAD APP</button></p>}
+      <section className="box compact" aria-labelledby="capture"><h2 id="capture">CAPTURE</h2>
+        <div className="view-tabs" role="group" aria-label="View"><button className="secondary" aria-pressed={view==='notes'} onClick={()=>changeView('notes')}>NOTES</button><button className="secondary" aria-pressed={view==='todos'} onClick={()=>changeView('todos')}>TODOS</button></div>
         <form className="row capture-row" onSubmit={e => {e.preventDefault();add();}}>
-          <input aria-label="New line" ref={entryRef} value={entry} onChange={e=>{setEntry(e.target.value);setDuplicate(false);}} onPaste={e=>{const text=e.clipboardData.getData('text/plain');if (/\r|\n|\u2028|\u2029/u.test(text.trim())) {e.preventDefault();previewText(text,'append');}}} maxLength={240} autoComplete="off" spellCheck={false} placeholder="A fact, a note, a to-do" />
+          <input aria-label="New line" ref={entryRef} value={entry} onChange={e=>{setEntry(e.target.value);setDuplicate(false);}} onPaste={e=>{const text=e.clipboardData.getData('text/plain');if (/\r|\n|\u2028|\u2029/u.test(text.trim())) {e.preventDefault();previewText(text,'append');}}} maxLength={240} autoComplete="off" spellCheck={false} placeholder={view==='todos'?'Add a to-do':'Add a note'} />
           <button type="submit">ADD</button>
         </form>
         {duplicate && <p role="status">This line already exists. <button onClick={()=>add(true)}>ADD ANYWAY</button></p>}
-        <p className="meta">Enter saves. Use [ ] to start an open to-do.</p>
+
         {entry.trim().split(/\s+/).length>22 && <p className="meta" role="status">Long line. Consider keeping it to one idea.</p>}
       </section>
-      <section className="box note-box" aria-labelledby="note"><h2 id="note">02 / THE NOTE</h2>
-        <div className="row wrap"><input aria-label="Find in note" placeholder="Find text offline" value={filter} onChange={e=>{setFilter(e.target.value);setFocusId('');}} autoComplete="off" spellCheck={false}/><button className="secondary" aria-pressed={tasksOnly} onClick={()=>{setTasksOnly(!tasksOnly);setFocusId('');}}>OPEN TO-DOS</button><button className="secondary" aria-pressed={dueOnly} onClick={()=>{setDueOnly(!dueOnly);setFocusId('');}}>DUE SOON</button></div>
-        <div className="row wrap small"><button className="secondary" disabled={!open.length && !focusId} aria-pressed={!!focusId} onClick={focusTask}>{focusId?'EXIT FOCUS':'FOCUS ONE TO-DO'}</button><button className="secondary" aria-pressed={heatmap} onClick={()=>{setHeatmap(!heatmap);setSetting('soup-heatmap',heatmap?'no':'yes');}}>USE MARKERS</button><button className="secondary" disabled={!data.lines.some(l=>done(l)&&!l.pinned)} onClick={archive}>ARCHIVE DONE</button></div>
-        <div className="row wrap small"><button className="secondary" disabled={data.lines.length < 2} onClick={rankNote}>RANK BY USE</button><button className="secondary" disabled={!data.history.length} onClick={undo}>UNDO</button><label>TEXT SIZE <select aria-label="Text size" value={size} onChange={e=>{setSize(e.target.value);setSetting('soup-text-size',e.target.value);}}><option value="normal">Default</option><option value="large">Large</option><option value="larger">Largest</option></select></label></div>
-        <p className="meta" role="status">{visible.length} / {data.lines.length} LINES · {saveLabel}{data.updated ? ` · ${new Date(data.updated).toLocaleString()}` : ''} · {doneThisWeek} DONE THIS WEEK</p>
-        {staleLines.length>0 && <p className="meta">{staleLines.length} untouched for 90+ days. {clock-staleSeen>=7*86_400_000 && <strong>WEEKLY REVIEW · </strong>}<button className="secondary" aria-pressed={staleOnly} onClick={()=>{setFilter('');setFocusId('');setTasksOnly(false);setStaleOnly(!staleOnly);const now=Date.now();setStaleSeen(now);setSetting('soup-stale-seen',String(now));}}>{staleOnly?'SHOW ALL':'REVIEW STALE LINES'}</button></p>}
+      <section className="box note-box" aria-labelledby="note"><h2 id="note">{view==='todos'?'TODOS':'NOTES'}</h2>
+        <div className="row wrap"><input aria-label="Find in note" placeholder="Search" value={filter} onChange={e=>{setFilter(e.target.value);setFocusId('');}} autoComplete="off" spellCheck={false}/></div>
+        <p className="meta" role="status">{visible.length} {view==='todos'?(visible.length===1?'to-do':'to-dos'):(visible.length===1?'line':'lines')} · {saveLabel}</p>
         {filterLabel && <div className="row wrap small active-filter"><span>{focusId||staleOnly?filterLabel:`Showing ${filterLabel}`}</span><button className="secondary" onClick={showAll}>SHOW ALL LINES</button></div>}
         {notice && <p className="notice" role="status">{notice}</p>}
-        <div className="row wrap small"><button className="secondary" disabled={!data.lines.length} aria-pressed={multiple} onClick={()=>{setMultiple(!multiple);setSelected([]);}}>{multiple?'EXIT SELECTION':'SELECT LINES'}</button>{multiple&&<><button disabled={!selected.length} onClick={()=>batch('move')}>MOVE SELECTED UP</button><button disabled={!selected.length} onClick={()=>batch('archive')}>ARCHIVE SELECTED DONE</button><button className="secondary" disabled={!selected.length} onClick={()=>batch('delete')}>DELETE SELECTED</button></>}</div>
+        {multiple&&<div className="row wrap small"><button disabled={!selected.length} onClick={()=>batch('move')}>MOVE SELECTED UP</button><button disabled={!selected.length} onClick={()=>batch('archive')}>ARCHIVE SELECTED DONE</button><button className="secondary" disabled={!selected.length} onClick={()=>batch('delete')}>DELETE SELECTED</button><button className="secondary" onClick={()=>{setMultiple(false);setSelected([]);}}>EXIT SELECTION</button></div>}
         <ol className="lines">
           {visible.map(line => <li tabIndex={-1} id={`line-${line.id}`} key={line.id} onTouchStart={e=>{const t=e.touches[0];swipe.current=t?{x:t.clientX,y:t.clientY}:null;}} onTouchEnd={e=>{const start=swipe.current,t=e.changedTouches[0];swipe.current=null;if(!start||!t||multiple||editing)return;const dx=t.clientX-start.x,dy=t.clientY-start.y;if(Math.abs(dx)<75||Math.abs(dy)>35)return;if(dx>0&&/^\[[xX ]\]\s/.test(line.text))toggleDone(line);else if(dx<0)setRowMenu(line.id);}} className={`${line.pinned?'pinned':''} ${done(line)?'done':''} ${staleOnly?'stale':''} ${fromAnswer===line.id?'cited':''} ${editing?.id===line.id?'editing':''}`}>
             {multiple && <label className="select-line"><input type="checkbox" aria-label={`Select line: ${line.text}`} checked={selected.includes(line.id)} onChange={e=>setSelected(e.target.checked?[...selected,line.id]:selected.filter(id=>id!==line.id))}/> SELECT</label>}
             {editing?.id === line.id ? <form className="edit" onSubmit={e=>{e.preventDefault();const text=editing.text.trim();if(text && commit(data.lines.map(l=>l.id===line.id?{...l,text,archiveDivider:text==='---' && l.archiveDivider,date:editing.date || undefined,touched:new Date().toISOString(),doneAt:/^\[[xX]\]\s/.test(text) ? l.doneAt ?? new Date().toISOString() : undefined}:l))) setEditing(null);}}>
               <input aria-label="Edit line" value={editing.text} ref={field=>{if(field && document.activeElement?.closest('.edit')===null)field.focus();}} onChange={e=>setEditing({...editing,text:e.target.value.replace(/[\u2028\u2029]/g,' ')})} autoComplete="off" spellCheck={false} required />
-              <div className="row wrap small"><label>DATE <input aria-label="Line date" type="date" value={editing.date ?? ''} onChange={e=>setEditing({...editing,date:e.target.value})}/></label><button>SAVE</button><button type="button" className="secondary" onClick={()=>setEditing(null)}>CANCEL</button></div>
+              <div className="row wrap small"><label>DATE <input aria-label="Line date" type="date" value={editing.date ?? ''} onChange={e=>setEditing({...editing,date:e.target.value})}/></label><button aria-label="Save">DONE</button><button type="button" className="secondary" onClick={()=>setEditing(null)}>CANCEL</button></div>
             </form> : <>
               {/(?:https?:\/\/|#[\p{L}\p{N}_-])/u.test(line.text) ? <div className="line-text"><LineContent text={plainLine(line)} tag={tag=>{showAll();setFilter(tag);}}/><button className="secondary inline-edit" onClick={()=>{setRowMenu('');setEditing({id:line.id,text:line.text,date:line.date});}}>EDIT LINE</button></div> : <button className="line-text" title="Edit line" onClick={()=>{setRowMenu('');setEditing({id:line.id,text:line.text,date:line.date});}}>{plainLine(line)}</button>}
-              <div className="line-actions small"><button className="secondary" onClick={()=>toggleDone(line)} aria-label={`Toggle to-do: ${line.text}`}>{/^\[[xX]\]\s/.test(line.text)?'REOPEN':/^\[ \]\s/.test(line.text)?'DONE':'TO-DO'}</button><button className="secondary row-menu" aria-label={`Actions for: ${line.text}`} aria-expanded={rowMenu===line.id} onClick={()=>setRowMenu(rowMenu===line.id?'':line.id)}>•••</button>{dueOnly&&dueDate(line.text)&&<span>DUE {dueDate(line.text)}</span>}{heatmap && <span title="AI citations and explicit jumps" aria-label={`${line.uses} uses`}>{line.uses ? `${'■'.repeat(Math.min(5,line.uses))} ${line.uses}` : '0 USES'}</span>}</div>
-              {rowMenu===line.id && <div className="row wrap small row-options"><button className="secondary" aria-label={`Move to top: ${line.text}`} disabled={!!line.pinned} onClick={()=>{moveTop(line);setRowMenu('');}}>MOVE TO TOP</button><button className="secondary" aria-label={`${line.pinned?'Unpin':'Pin'}: ${line.text}`} aria-pressed={!!line.pinned} onClick={()=>{togglePin(line);setRowMenu('');}}>{line.pinned?'UNPIN':'PIN'}</button><button className="secondary" onClick={()=>{setScope(line.id);setRowMenu('');document.querySelector<HTMLInputElement>('[aria-label="Question"]')?.focus();}}>ASK ABOUT THIS LINE</button><button className="secondary" aria-label={`Delete line: ${line.text}`} onClick={()=>{if(commit(data.lines.filter(l=>l.id!==line.id))){setRowMenu('');setNotice('Line deleted. Undo brings it back.');}}}>DELETE LINE</button></div>}
+              <div className="line-actions small"><button className="secondary edit-quick" aria-label={`Edit line: ${line.text}`} onClick={()=>{setRowMenu('');setEditing({id:line.id,text:line.text,date:line.date});}}>EDIT</button>{isTask(line)&&<button className="secondary" onClick={()=>toggleDone(line)} aria-label={`Toggle to-do: ${line.text}`}>{/^\[[xX]\]\s/.test(line.text)?'REOPEN':/^\[ \]\s/.test(line.text)?'DONE':'TO-DO'}</button>}<button className="secondary row-menu" aria-label={`Actions for: ${line.text}`} aria-expanded={rowMenu===line.id} onClick={()=>setRowMenu(rowMenu===line.id?'':line.id)}>•••</button>{dueOnly&&dueDate(line.text)&&<span>DUE {dueDate(line.text)}</span>}{heatmap && <span title="AI citations and explicit jumps" aria-label={`${line.uses} uses`}>{line.uses ? `${'■'.repeat(Math.min(5,line.uses))} ${line.uses}` : '0 USES'}</span>}</div>
+              {rowMenu===line.id && <div className="row wrap small row-options">{!isTask(line)&&<button className="secondary" onClick={()=>{toggleDone(line);setRowMenu('');}}>MAKE TO-DO</button>}<button className="secondary" aria-label={`Move to top: ${line.text}`} disabled={!!line.pinned} onClick={()=>{moveTop(line);setRowMenu('');}}>MOVE TO TOP</button><button className="secondary" aria-label={`${line.pinned?'Unpin':'Pin'}: ${line.text}`} aria-pressed={!!line.pinned} onClick={()=>{togglePin(line);setRowMenu('');}}>{line.pinned?'UNPIN':'PIN'}</button><button className="secondary" onClick={()=>{setScope(line.id);setRowMenu('');document.querySelector<HTMLInputElement>('[aria-label="Question"]')?.focus();}}>ASK ABOUT THIS LINE</button><button className="secondary" aria-label={`Delete line: ${line.text}`} onClick={()=>{if(commit(data.lines.filter(l=>l.id!==line.id))){setRowMenu('');setNotice('Line deleted. Undo brings it back.');}}}>DELETE LINE</button></div>}
               {fromAnswer===line.id && <button className="secondary back-answer" onClick={()=>backToAnswer(line.id)}>BACK TO ANSWER</button>}
 
             </>}
@@ -365,7 +398,7 @@ export default function App() {
         {!data.lines.length && <button className="secondary no-print" onClick={()=>{if(commit(sampleLines.map(text=>({...newLine(text),sample:true}))))setNotice('Sample note added. Remove it any time.');}}>TRY A SAMPLE NOTE</button>}
         {data.lines.some(l=>l.sample) && <button className="secondary no-print" onClick={()=>commit(data.lines.filter(l=>!l.sample))}>REMOVE SAMPLE LINES</button>}
         {!visible.length && <div className="empty"><p>{!data.lines.length ? 'Empty for now. Add the first line above.' : filter.trim() ? 'No matching lines. Try another search.' : focusId || tasksOnly || dueOnly ? 'No open to-dos in this view.' : 'No lines in this view.'}</p>{data.lines.length ? <button className="secondary" onClick={showAll}>CLEAR VIEW</button> : <button className="secondary" onClick={()=>entryRef.current?.focus()}>ADD THE FIRST LINE</button>}</div>}
-        <div className="row wrap small"><button className="secondary" onClick={download} disabled={!data.lines.length}>DOWNLOAD .TXT</button><button className="secondary" onClick={()=>void copy()} disabled={!data.lines.length}>{copied?'COPIED':'COPY ALL'}</button><button className="secondary" onClick={()=>importRef.current?.click()}>RESTORE .TXT</button><input hidden type="file" ref={importRef} accept="text/plain,.txt" onChange={async e=>{const el=e.currentTarget;const file=el.files?.[0];el.value='';if(!file)return;if(file.size>maxChars*4) return setNotice('This backup is too large.');try{previewText(await file.text(),'replace');}catch{setNotice('Could not read the backup.');}}}/></div>
+
         {preview && <div className="answer" role="region" aria-label="Preview imported lines"><strong>{preview.mode==='edit'?'REVIEW TEXT CHANGES':preview.mode==='replace' ? 'REPLACE THE NOTE?' : 'ADD THESE LINES?'}</strong><p>{preview.lines.length} lines. {preview.mode!=='append'?'Your current note stays unchanged until you confirm.':'Each pasted item will be a separate line.'}</p>{preview.before!==undefined&&<><strong>BEFORE</strong><pre>{preview.before}</pre><strong>AFTER</strong></>}<pre>{textOf(preview.lines)}</pre><div className="row wrap"><button onClick={()=>{if(preview.before!==undefined&&preview.before!==textOf(data.lines)){setNotice('The note changed. Preview the edit again.');return;}
           let next=preview.mode==='append'?[...data.lines,...preview.lines]:preview.lines;
           if(preview.mode==='edit'){
@@ -375,9 +408,10 @@ export default function App() {
           }
           if(commit(next)){setPreview(null);setNotice(preview.mode==='replace'?'Note restored. Undo brings back the previous note.':'Lines added.');}}}>{preview.mode==='edit'?'APPLY TEXT CHANGES':preview.mode==='replace'?'REPLACE NOTE':'ADD LINES'}</button><button className="secondary" onClick={()=>setPreview(null)}>CANCEL IMPORT</button></div></div>}
       </section>
-      <section className="box ask-box" aria-labelledby="ask"><h2 id="ask">03 / ASK YOUR NOTE</h2>
+      <section className="box ask-box" aria-labelledby="ask"><h2 id="ask">ASK YOUR NOTE</h2>
         {scope && data.lines.some(line=>line.id===scope) && <div className="row wrap small"><span>Asking about one line.</span><button className="secondary" onClick={()=>setScope('')}>ASK WHOLE NOTE</button></div>}
-        <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="When does the workshop start?" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]))}>ASK</button></form>
+        {(!scope || !data.lines.some(line=>line.id===scope))&&<p className="meta">Searches the whole note, including to-dos.</p>}
+        <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="When does the workshop start?" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question))}>ASK</button></form>
         <div className="row wrap small">{(!setup || ai.kind==='error') && <button onClick={()=>void ask('setup')} disabled={busy}>{ai.kind==='error'?'RETRY SETUP':'SET UP OFFLINE AI'}</button>}{setup && <button className="secondary" onClick={()=>void ask('suggest')} disabled={busy || !data.lines.length}>SUGGEST QUESTIONS</button>}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>
         {!setup && !busy && <p className="meta">One-time online setup: about {megabytes(EXPECTED_DOWNLOAD_BYTES)} MB. The note works without AI.</p>}
         {setup && !busy && ai.kind !== 'error' && <p className="meta">ON-DEVICE AI SET UP · Works offline while this browser keeps its files.</p>}
@@ -395,8 +429,13 @@ export default function App() {
         </div>}
         {answerLog.length>0 && <details className="answer-log"><summary>Recent answers on this tab</summary>{answerLog.map((item,i)=><div key={`${i}-${item.q}`} className="answer"><strong>{item.q}</strong><p className="log-text">{item.body}</p></div>)}<button className="secondary" onClick={()=>setAnswerLog([])}>DISMISS ANSWER LOG</button></details>}
       </section>
-      <details className="more box" open={showMore} onToggle={e=>setShowMore(e.currentTarget.open)}><summary>MORE / TRANSFER, PRINT, HELP</summary>
-      {showMore && <><Transfer note={textOf(data.lines)} preview={text=>{previewText(text,'replace');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} download={download}/>
+      <details className="more box" open={showMore} onToggle={e=>setShowMore(e.currentTarget.open)}><summary>MORE</summary>
+      {showMore && <><p className="meta">Version {release.version}</p><section className="more-tools" aria-label="Note tools"><h2>NOTE TOOLS</h2><div className="row wrap small"><button className="secondary" aria-pressed={tasksOnly} onClick={()=>{setView('todos');setTasksOnly(!tasksOnly);setFocusId('');}}>OPEN TO-DOS</button><button className="secondary" aria-pressed={dueOnly} onClick={()=>{setView('todos');setDueOnly(!dueOnly);setFocusId('');}}>DUE SOON</button></div>
+        <div className="row wrap small"><button className="secondary" disabled={!open.length && !focusId} aria-pressed={!!focusId} onClick={focusTask}>{focusId?'EXIT FOCUS':'FOCUS ONE TO-DO'}</button><button className="secondary" aria-pressed={heatmap} onClick={()=>{setHeatmap(!heatmap);setSetting('soup-heatmap',heatmap?'no':'yes');}}>USE MARKERS</button><button className="secondary" disabled={!data.lines.some(l=>done(l)&&!l.pinned)} onClick={archive}>ARCHIVE DONE</button></div>
+        <div className="row wrap small"><button className="secondary" disabled={data.lines.length < 2} onClick={rankNote}>RANK BY USE</button><button className="secondary" disabled={!data.history.length} onClick={undo}>UNDO</button><label>TEXT SIZE <select aria-label="Text size" value={size} onChange={e=>{setSize(e.target.value);setSetting('soup-text-size',e.target.value);}}><option value="normal">Default</option><option value="large">Large</option><option value="larger">Largest</option></select></label></div>
+        {staleLines.length>0 && <p className="meta">{staleLines.length} untouched for 90+ days. {clock-staleSeen>=7*86_400_000 && <strong>WEEKLY REVIEW · </strong>}<button className="secondary" aria-pressed={staleOnly} onClick={()=>{setFilter('');setFocusId('');setTasksOnly(false);setStaleOnly(!staleOnly);const now=Date.now();setStaleSeen(now);setSetting('soup-stale-seen',String(now));}}>{staleOnly?'SHOW ALL':'REVIEW STALE LINES'}</button></p>}<p className="meta">{data.lines.length} total · {doneThisWeek} done this week{data.updated ? ` · ${new Date(data.updated).toLocaleString()}` : ''}</p>
+        <div className="row wrap small"><button className="secondary" disabled={!data.lines.length} aria-pressed={multiple} onClick={()=>{setMultiple(!multiple);setSelected([]);}}>{multiple?'EXIT SELECTION':'SELECT LINES'}</button></div>
+        <div className="row wrap small"><button className="secondary" onClick={download} disabled={!data.lines.length}>DOWNLOAD .TXT</button><button className="secondary" onClick={()=>void copy()} disabled={!data.lines.length}>{copied?'COPIED':'COPY ALL'}</button><button className="secondary" onClick={()=>importRef.current?.click()}>RESTORE .TXT</button><input hidden type="file" ref={importRef} accept="text/plain,.txt" onChange={async e=>{const el=e.currentTarget;const file=el.files?.[0];el.value='';if(!file)return;if(file.size>maxChars*4) return setNotice('This backup is too large.');try{previewText(await file.text(),'replace');}catch{setNotice('Could not read the backup.');}}}/></div></section><Transfer note={textOf(data.lines)} preview={text=>{previewText(text,'replace');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} download={download}/>
       <NoteTools text={textOf(data.lines)} preview={(text,before)=>{previewText(text,'edit',before);requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}}/>
       <BackupTools text={textOf(data.lines)} preview={text=>{previewText(text,'replace');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} reset={reset} canReset={!!(data.lines.length||setup)}/><div className="row wrap small"><button className="secondary" onClick={()=>window.print()}>PRINT NOTE</button><details><summary>Keyboard</summary><p>Tab reaches all controls. Alt+A capture, Alt+F find, Alt+Q ask, Alt+R sort, Alt+U undo, Alt+S export, Alt+P print.</p></details></div>{offlineLink && <><button className="secondary" aria-expanded={showHelp} onClick={()=>setShowHelp(!showHelp)}>HOME-SCREEN HELP</button>{showHelp&&<p>Use your browser's install or add-to-home-screen menu. The installed icon opens in quick capture. Offline use needs the first online visit; AI needs its separate setup.</p>}</>}</>}
       </details>

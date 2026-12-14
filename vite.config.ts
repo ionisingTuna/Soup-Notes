@@ -31,7 +31,7 @@ export default defineConfig({
         // (runtime cache below) so a first visit stays small.
         clientsClaim: true,
         skipWaiting: true,
-        globIgnores: ['models/**'],
+        globIgnores: ['models/**','release.json'],
         globPatterns: ['**/*.{js,css,html,png,webmanifest}'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         runtimeCaching: [

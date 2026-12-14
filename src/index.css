@@ -19,3 +19,5 @@ button,input,select,textarea{border-color:var(--ink)}input,select,textarea{backg
 input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}.note-box .no-print{margin-bottom:7px}
 .backup-tools{margin:12px 0}.backup-tools label{display:block;margin:8px 0;overflow-wrap:anywhere}.backup-tools label input{max-width:100%}.select-line{grid-column:1/-1;display:flex;align-items:center;gap:6px;font-size:.8rem}.select-line input,.transfer input[type=checkbox]{width:20px;min-height:24px;accent-color:var(--ink)}.log-text{white-space:pre-wrap}.answer-log{margin-block:12px}
 .note-tools{margin:12px 0}.inline-tag{background:transparent;color:var(--ink);padding:0;border:0;min-height:unset;cursor:pointer;text-decoration:underline;font:inherit}.inline-edit{margin-left:8px;font-size:.7rem}.line-text a{color:var(--ink);text-decoration:underline;overflow-wrap:anywhere}
+.view-tabs{display:flex;gap:0;margin:0 0 10px}.view-tabs button{flex:1}.view-tabs button+button{border-left:0}.compact .capture-row{margin-bottom:0}.more-tools{margin-bottom:16px}.more-tools>.row:empty{display:none}
+.edit-quick{padding-inline:9px}
