@@ -5,13 +5,15 @@ import {packSoundNote,unpackSoundNote} from './sound-compression';
 
 type Props={note:string;complete:(text:string)=>string;undo:()=>boolean};
 export default function CameraSync({note,complete,undo}:Props){
+ const screen=useRef<HTMLDialogElement>(null);
  const video=useRef<HTMLVideoElement>(null), qr=useRef<HTMLCanvasElement>(null);
  const run=useRef<{stop:()=>void}|null>(null);
- const [active,setActive]=useState(false),[status,setStatus]=useState(''),[progress,setProgress]=useState({count:0,total:0,eta:0}),[rear,setRear]=useState(false);
+ const [active,setActive]=useState(false),[status,setStatus]=useState(''),[progress,setProgress]=useState({count:0,total:0,eta:0}),[rear,setRear]=useState(false),[preview,setPreview]=useState(false);
+ useEffect(()=>{const panel=screen.current;if(active&&!panel?.open)panel?.showModal();else if(!active&&panel?.open)panel.close();},[active]);
  useEffect(()=>{const hidden=()=>{if(document.hidden&&run.current){run.current.stop();setActive(false);setStatus('Camera Sync stopped when the app was hidden. Start again on both devices.');}};document.addEventListener('visibilitychange',hidden);return()=>{document.removeEventListener('visibilitychange',hidden);run.current?.stop();};},[]);
  async function start(){
   if(run.current)return;
-  setActive(true);setStatus('Opening camera…');setProgress({count:0,total:0,eta:0});
+  setPreview(false);setActive(true);setStatus('Opening camera…');setProgress({count:0,total:0,eta:0});
   let closed=false, stream:MediaStream|undefined, clock:number|undefined, scan:number|undefined, timeout:number|undefined, linger:number|undefined;
   function stop(){closed=true;clearInterval(clock);clearInterval(scan);clearTimeout(timeout);clearTimeout(linger);stream?.getTracks().forEach(t=>t.stop());if(video.current)video.current.srcObject=null;run.current=null;}
   run.current={stop};
@@ -32,7 +34,7 @@ export default function CameraSync({note,complete,undo}:Props){
     if(closed)return;
     const ack=incomingText!==undefined&&peer?`SQ1A|${id}|${peer}|${incomingDigest}`:'';
     const code=!peer||tick%9===0?`SQ1H|${id}`:ack&&(peerAck||tick%3===0)?ack:outgoing.frames[pos++%outgoing.frames.length];
-    tick++;void QRCode.toCanvas(canvas,code,{width:288,margin:3,errorCorrectionLevel:'M'}).catch(()=>fail('Could not show a QR. Use Sound or .txt instead.'));
+    tick++;void QRCode.toCanvas(canvas,code,{width:576,margin:4,errorCorrectionLevel:'M'}).catch(()=>fail('Could not show a QR. Use Sound or .txt instead.'));
    };
    function finish(){
     if(incomingText===undefined||!peerAck||result)return;
@@ -71,10 +73,14 @@ export default function CameraSync({note,complete,undo}:Props){
  }
  return <section className="camera-sync" aria-label="Camera sync">
   <p>On both devices, open Camera Sync and point each camera at the other screen. The QR changes in place; the screen does not flash. Anyone who scans the codes could read the note.</p>
-  <div className="row wrap"><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>void start()}>START CAMERA SYNC</button>{active?<button className="secondary" onClick={()=>{run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>STOP CAMERA</button>:<label><input type="checkbox" checked={rear} onChange={e=>setRear(e.target.checked)}/> Try rear camera</label>}</div>
+  <div className="row wrap"><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>void start()}>START CAMERA SYNC</button><label><input type="checkbox" checked={rear} disabled={active} onChange={e=>setRear(e.target.checked)}/> Try rear camera</label></div>
   {!navigator.mediaDevices?.getUserMedia&&<p>Camera access is unavailable here. Use Sound or .txt instead.</p>}
-  <div className="camera-panes" hidden={!active}><canvas ref={qr} aria-label="Outgoing QR code"/><video muted playsInline autoPlay ref={video} aria-label="Camera preview"/></div>
-  {active&&<><progress aria-label="Camera sync progress" max={Math.max(progress.total,1)} value={progress.total?progress.count:undefined}/>{progress.total>0&&<p className="meta">Received {progress.count} / {progress.total} chunks{progress.eta>0?` · About ${progress.eta} sec for incoming data`:''}</p>}</>}
-  {status&&<p className="notice" role="status">{status}{!active&&status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undo()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}
+  <dialog ref={screen} className="camera-full" aria-label="Camera Sync full screen" onCancel={e=>{e.preventDefault();run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>
+    <div className="camera-full-tools"><button className="secondary" onClick={()=>{run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>STOP CAMERA</button><button className="secondary" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{preview?'HIDE PREVIEW':'SHOW PREVIEW'}</button></div>
+    <div className="camera-full-code"><canvas ref={qr} aria-label="Outgoing QR code"/><video className={preview?'camera-visible':'camera-hidden'} muted playsInline autoPlay ref={video} aria-label="Camera preview"/></div>
+    <div className="camera-full-status"><progress aria-label="Camera sync progress" max={Math.max(progress.total,1)} value={progress.total?progress.count:undefined}/>
+    <p className="meta" role="status">{status}{progress.total>0&&<> · {progress.count}/{progress.total} chunks{progress.eta>0?` · About ${progress.eta} sec incoming`:''}</>}</p></div>
+  </dialog>
+  {!active&&status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undo()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}
  </section>;
 }
