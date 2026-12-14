@@ -1,6 +1,7 @@
 import SyncBoundary from './SyncBoundary';
 import { clearSoundCheckpoint } from './sound-checkpoint';
 import { compareIncoming } from './merge';
+import { configureSyncSession, subscribeSync, getSyncState } from './sync-session';
 import { verifyCode } from './sync-verify';
 import { birthdayAnswer } from './birthdays';
 import release from '../public/release.json';
@@ -203,6 +204,7 @@ export default function App() {
 
   const syncedSnapshot=useRef<Line[]|null>(null);
   function undoSync(){if(current.current.note.lines!==syncedSnapshot.current)return false;undo();syncedSnapshot.current=null;return true;}
+  useEffect(()=>{configureSyncSession(()=>textOf(current.current.note.lines),receiveCompleteSync);},[]);
   function receiveCompleteSync(text:string):string {
     try {
       const local=current.current.note.lines, incoming=parseText(text);
@@ -465,6 +467,7 @@ export default function App() {
       <NoteTools text={textOf(data.lines)} preview={(text,before)=>{previewText(text,'edit',before);requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}}/>
       <BackupTools text={textOf(data.lines)} preview={text=>{previewText(text,'replace');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} reset={reset} canReset={!!(data.lines.length||setup)}/><div className="row wrap small"><button className="secondary" onClick={()=>window.print()}>PRINT NOTE</button><details><summary>Keyboard</summary><p>Tab reaches all controls. Alt+A capture, Alt+F find, Alt+Q ask, Alt+R sort, Alt+U undo, Alt+S export, Alt+P print.</p></details></div>{offlineLink && <><button className="secondary" aria-expanded={showHelp} onClick={()=>setShowHelp(!showHelp)}>HOME-SCREEN HELP</button>{showHelp&&<p>Use your browser's install or add-to-home-screen menu. The installed icon opens in quick capture. Offline use needs the first online visit; AI needs its separate setup.</p>}</>}<p className="meta">Version {release.version}</p></details></>}
       </details>}
+      <SyncChip open={()=>{setComposer('add');setShowSync(true);requestAnimationFrame(()=>document.querySelector('[aria-label="Sync"]')?.scrollIntoView({block:'start'}));}}/>
       <div className="bottom-bar no-print"><div className="bottom-inner">
         <div className="bottom-modes" aria-label="Capture and question controls">
           <button type="button" className="secondary" aria-pressed={composer==='add'} onClick={()=>backToNotes(true)}>ADD MODE</button>
@@ -484,4 +487,13 @@ export default function App() {
       <footer><p>LOCAL STORAGE / NO ACCOUNT / NO CLOUD AI</p><p>Unencrypted in this browser. Clearing site data can erase your note. Keep a .txt copy.</p></footer>
     </main>
   );
+}
+
+function SyncChip({open}:{open:()=>void}){
+  const [sync,setSync]=useState(getSyncState());
+  useEffect(()=>subscribeSync(setSync),[]);
+  if(sync.phase==='idle')return null;
+  const total=sync.send.total+sync.receive.total,moved=sync.send.count+sync.receive.count;
+  const label=sync.phase==='done'?'SYNCED · TAP TO VIEW':sync.phase==='error'?'SYNC PROBLEM · TAP TO VIEW':sync.phase==='pairing'?'SYNCING · PAIRING…':total?`SYNCING · ${moved}/${total} CHUNKS`:'SYNCING…';
+  return <button type="button" className="sync-chip no-print" onClick={open} role="status">{label}</button>;
 }

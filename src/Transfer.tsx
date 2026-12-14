@@ -1,10 +1,11 @@
 import LanSync from './LanSync';
 import ColourSync from './ColourSync';
-import { lazy,Suspense,useEffect,useRef,useState } from 'react';
+import { lazy,Suspense,useEffect,useState } from 'react';
 import QRCode from 'qrcode';
-import { testPing,syncSound,type SoundBand } from './sound';
+import { testPing } from './sound';
 import { testBands } from './sound-test';
-import {clearSoundCheckpoint,loadSoundCheckpoint,noteFingerprint,resumeLifetime,saveSoundCheckpoint,type SoundCheckpoint} from './sound-checkpoint';
+import {clearSoundCheckpoint,loadSoundCheckpoint,resumeLifetime} from './sound-checkpoint';
+import {subscribeSync,getSyncState,startSoundSync,stopSoundSync,dismissSyncResult} from './sync-session';
 import { pairedChunkBytes as chunkBytes } from './sound-protocol';
 
 
@@ -12,67 +13,31 @@ const CameraSync=lazy(()=>import('./CameraSync'));
 
 export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:string;undoSync:()=>boolean;preview:(text:string)=>void;receiveComplete:(text:string)=>string;download:()=>void}) {
   const [mode,setMode]=useState<'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'>('sound');
-  function changeMode(next:'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'){if(current.current){current.current.stop();current.current=null;setActive(false);setStatus('Sound paused.');}setMode(next);}
+  function changeMode(next:'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'){setMode(next);}
   const [saved,setSaved]=useState(loadSoundCheckpoint);
-  const [offerAudible,setOfferAudible]=useState(false);
-  const [status,setStatus]=useState('');
-  const [active,setActive]=useState(false);
-  const [progress,setProgress]=useState<Partial<Record<'send'|'receive',{count:number;total:number}>>>({});
-  const lastChunk=useRef<Partial<Record<'send'|'receive',{count:number;at:number}>>>({});
-  const [quality,setQuality]=useState<{verified:number;total:number}>();
-  const [pace,setPace]=useState<number>();
-  function trackChunk(dir:'send'|'receive',count:number,total:number){
-    const prior=lastChunk.current[dir], now=performance.now();
-    if(prior&&count===prior.count+1&&count>1){const elapsed=(now-prior.at)/1000;if(elapsed>=1&&elapsed<=35)setPace(old=>old===undefined?elapsed:old*.65+elapsed*.35);}
-    if(!prior||count>prior.count)lastChunk.current[dir]={count,at:now};
-    setProgress(old=>({...old,[dir]:{count,total}}));
-  }
-  const totalsKnown=!!(progress.send&&progress.receive);
-  const total=(progress.send?.total??0)+(progress.receive?.total??0);
-  const done=Math.min(total,(progress.send?.count??0)+(progress.receive?.count??0));
+  const [localStatus,setLocalStatus]=useState('');
+  const [sync,setSync]=useState(getSyncState());
+  useEffect(()=>subscribeSync(setSync),[]);
+  const active=sync.phase==='pairing'||sync.phase==='syncing';
+  const progress=sync.phase==='idle'?{}:{send:sync.send,receive:sync.receive};
+  const quality=sync.quality, pace=sync.pace;
+  const totalsKnown=sync.send.total>0&&sync.receive.total>0;
+  const total=sync.send.total+sync.receive.total;
+  const done=Math.min(total,sync.send.count+sync.receive.count);
   const eta=pace!==undefined&&total>done?Math.max(5,Math.ceil((total-done)*pace/5)*5):undefined;
+  const offerAudible=sync.phase==='error';
+  const status=sync.phase!=='idle'&&sync.status?sync.status:localStatus;
+  const setStatus=(text:string)=>{setLocalStatus(text);if(sync.phase==='done'||sync.phase==='error')dismissSyncResult();};
   const [qr,setQr]=useState<{note:string;url:string}|null>(null);
   const [diag,setDiag]=useState('');
   const [paste,setPaste]=useState('');
-  const current=useRef<{stop:()=>void;ready:Promise<void>}|null>(null);
   const bytes=new TextEncoder().encode(note).length;
   const seconds=Math.ceil(bytes/chunkBytes)*9;
   const estimate=seconds<60?`about ${seconds} sec`:`about ${Math.ceil(seconds/60)} min`;
-  useEffect(()=>{
-    function stopOnHide(){
-      if(!document.hidden || !current.current)return;
-      current.current.stop();current.current=null;setActive(false);setStatus('Sound paused when the app was hidden. Reopen Sync to resume.');
-    }
-    document.addEventListener('visibilitychange',stopOnHide);
-    return ()=>{document.removeEventListener('visibilitychange',stopOnHide);current.current?.stop();};
-  },[]);
   useEffect(()=>{if(!saved||active)return;const timer=setTimeout(()=>{clearSoundCheckpoint();setSaved(null);},Math.max(0,saved.touched+resumeLifetime-Date.now()));return ()=>clearTimeout(timer);},[active,saved]);
-  function discard(){clearSoundCheckpoint();setSaved(null);setOfferAudible(false);}
-  function stop(){current.current?.stop();current.current=null;discard();setActive(false);setStatus('Sound canceled. No changes made.');}
-  const bands:SoundBand[]=['high','mid','audible'];
-  const bandKey='soup-notes:sound-band';
-  const bandName=(band:SoundBand)=>band==='high'?'Quiet high':band==='mid'?'Quiet mid':'Audible';
-  function both(startIndex?:number, resume?:SoundCheckpoint){
-    if(current.current)return;
-    if(resume&&resume.outgoing!==noteFingerprint(note)){discard();setStatus('Your note changed since this sync. Start a new sync to send the latest lines.');return;}
-    if(!resume)discard();
-    let stored:string|null=null;try{stored=localStorage.getItem(bandKey);}catch{/* default band */}
-    const index=startIndex??Math.max(0,bands.indexOf(stored==='mid'||stored==='audible'?stored:'high'));
-    const band=bands[index];
-    setOfferAudible(false);setProgress({});setQuality(undefined);setPace(undefined);lastChunk.current={};setActive(true);setStatus(`Opening microphone… ${bandName(band)} tones.`);
-    const complete=(msg:string)=>{current.current=null;setActive(false);setStatus(msg);};
-    try {
-      const op=syncSound(note,setStatus,trackChunk,text=>{
-        discard();try{localStorage.setItem(bandKey,band);}catch{/* cache is optional */}
-        complete(text?receiveComplete(text):'Both transfers finished. No incoming lines.');
-      },message=>{complete(message);
-        const moved=(lastChunk.current.send?.count??0)+(lastChunk.current.receive?.count??0);
-        if(!moved&&index<bands.length-1){setStatus(`${bandName(band)} tones got no reply. Trying ${bandName(bands[index+1])} tones…`);setTimeout(()=>{if(!current.current)both(index+1);},1000);}
-        else if(band!=='audible')setOfferAudible(true);
-      },false,band,resume,checkpoint=>{if(saveSoundCheckpoint(checkpoint))setSaved(checkpoint);},(verified,total)=>setQuality({verified,total}));
-      current.current=op;void op.ready.catch(()=>{if(current.current===op){complete('Could not open sound sync. Check microphone permission or use text.');if(band!=='audible')setOfferAudible(true);}});
-    } catch {complete('This sound mode is unavailable in this browser.');if(band!=='audible')setOfferAudible(true);}
-  }
+  const both=(startIndex?:number,quietOnly=false)=>{setLocalStatus('');startSoundSync(startIndex,quietOnly);};
+  function discard(){clearSoundCheckpoint();setSaved(null);}
+  function stop(){stopSoundSync();}
   async function share(){
     const file=new File([note],'soup-notes.txt',{type:'text/plain'});
     if(!navigator.share || !navigator.canShare?.({files:[file]})){download();setStatus('Share sheet unavailable. Downloaded the text file instead.');return;}
@@ -85,8 +50,8 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     <label>PASTE FROM ANOTHER DEVICE<textarea aria-label="Paste transferred note" value={paste} onChange={e=>setPaste(e.target.value)} maxLength={120000} spellCheck={false} autoComplete="off"/></label><button className="secondary" disabled={!paste.trim()} onClick={()=>preview(paste)}>PREVIEW PASTED NOTE</button></details>;
   return <section className="transfer no-print" aria-labelledby="transfer"><h2 id="transfer">SYNC</h2>
     {mode==='sound'?<>
-    <p className="meta">Press Sync on both devices and keep them close. New lines are added, duplicates skipped, nothing deleted. The app picks the tones itself.</p>
-    <div className="row wrap"><button className="sync-big" disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>both()}>{active?'SYNCING…':'SYNC'}</button>{saved&&!active&&<><button onClick={()=>{const checkpoint=loadSoundCheckpoint();if(checkpoint?.quiet)both(undefined,checkpoint);else if(checkpoint){discard();setStatus('That audible-only attempt ended. Start a new Sync on both devices.');}else{discard();setStatus('Saved progress expired. Start a new sync.');}}}>RESUME SYNC</button><button className="secondary" onClick={()=>{discard();setStatus('Saved sync discarded. No changes made.');}}>DISCARD PROGRESS</button></>}{active&&<button className="secondary" onClick={stop}>CANCEL</button>}</div>
+    <p className="meta">Press Sync on both devices and keep them close. New lines are added, duplicates skipped, nothing deleted. The app picks the tones itself. Sync keeps running while you use Notes or Ask; it pauses if you switch apps or lock the screen. Quiet Background uses only quiet tones and keeps trying until it finishes or you cancel.</p>
+    <div className="row wrap"><button className="sync-big" disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>both()}>{active?'SYNCING…':'SYNC'}</button>{saved&&!active&&<><button onClick={()=>{const checkpoint=loadSoundCheckpoint();if(checkpoint?.quiet)startSoundSync(undefined,false,checkpoint);else if(checkpoint){discard();setStatus('That audible-only attempt ended. Start a new Sync on both devices.');}else{discard();setStatus('Saved progress expired. Start a new sync.');}}}>RESUME SYNC</button><button className="secondary" onClick={()=>{discard();setStatus('Saved sync discarded. No changes made.');}}>DISCARD PROGRESS</button></>}{active&&<button className="secondary" onClick={stop}>CANCEL</button>}{!active&&<button className="secondary" disabled={!navigator.mediaDevices?.getUserMedia} onClick={()=>both(undefined,true)}>QUIET BACKGROUND SYNC</button>}</div>
     {active&&<section aria-label="Overall sync progress" className="sync-live">
       <p className="meta">Connection: {quality?`${Math.round(100*quality.verified/quality.total)}% · ${quality.verified} of ${quality.total} incoming chunks received on first pass`:'measuring incoming chunks…'}</p>
       <progress aria-label="Sync progress" max={Math.max(1,total)} value={totalsKnown?(total?done:1):undefined}/>
