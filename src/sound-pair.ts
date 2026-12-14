@@ -33,7 +33,7 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
     if(stage!=='seek'||stopped)return;
     h.status('Waiting for a clear channel to pair…');
     try{await play(control(resume?'R':'H',resume?.peer??'000000'));if(stage==='seek'&&!stopped)seek(true);}catch{fail('Could not play the pairing tone.');}
-  },(afterHello?3500:650)+random()*(afterHello?5300:3800));}
+  },(afterHello?(options.quiet?8500:4000):650)+random()*(afterHello?5300:3800));}
   function takeFrame(text:string,report:boolean){
     if(!text.startsWith(`SN2${peer}`)||text.slice(17,25)!==remoteFingerprint)return;
     const part=received.add(new TextEncoder().encode(text));if(!part)return;
@@ -47,7 +47,8 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
     peer=from;remoteFingerprint=fingerprint;isFirst=first;resuming=retry;
     incoming='';received=new Assembly();receivedFrames.clear();
     for(const frame of kept)takeFrame(frame,false);
-    clearTimeout(timer);checkpoint();h.status('Listening: waiting for the other device…');timeout(45_000);
+    clearTimeout(timer);checkpoint();h.status('Listening: waiting for the other device…');if(!options.quiet)timeout(45_000);
+    else{clearTimeout(deadline);deadline=setTimeout(()=>fail('Quiet tones did not get a reply. Retry with audible sound on both devices.'),27_000);}
   }
   function finish(){stage='done';stop();h.done(incoming);}
   async function receive(packet: Int8Array|Uint8Array){
@@ -97,6 +98,6 @@ export function pairSound(note:string,id:string,h:Hooks,random=Math.random,optio
     }
     if(stage==='wait-first'||stage==='wait-reply')takeFrame(text,true);
   }
-  function start(){h.status(resume?'Looking for the same device…':'Looking for another device…');timeout(45_000);seek();}
+  function start(){h.status(resume?'Looking for the same device…':'Looking for another device…');if(options.quiet){deadline=setTimeout(()=>fail('Quiet tones did not pair. Retry with audible sound on both devices.'),25_000);}else timeout(45_000);seek();}
   return { start,stop,receive };
 }

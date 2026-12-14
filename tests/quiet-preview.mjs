@@ -5,7 +5,7 @@ try {
  const page=await browser.newPage({viewport:{width:390,height:844}});
  await page.addInitScript(()=>{
   const realTimeout=setTimeout;
-  window.setTimeout=(fn,delay,...args)=>realTimeout(fn,delay===45000?6000:delay,...args);
+  window.setTimeout=(fn,delay,...args)=>realTimeout(fn,[25000,27000].includes(delay)?6000:delay,...args);
   const Native=AudioContext;
   window.AudioContext=class extends Native{
    constructor(...args){super(...args);window.testAudio=this;}
