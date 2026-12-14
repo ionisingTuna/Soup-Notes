@@ -1,10 +1,11 @@
+import ColourSync from './ColourSync';
 import { lazy,Suspense,useEffect,useRef,useState } from 'react';
 import QRCode from 'qrcode';
 import { testPing,syncSound } from './sound';
 import {clearSoundCheckpoint,loadSoundCheckpoint,noteFingerprint,resumeLifetime,saveSoundCheckpoint,type SoundCheckpoint} from './sound-checkpoint';
 import { pairedChunkBytes as chunkBytes } from './sound-protocol';
 
-const ColourSync=lazy(()=>import('./ColourSync'));
+
 const CameraSync=lazy(()=>import('./CameraSync'));
 
 export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:string;undoSync:()=>boolean;preview:(text:string)=>void;receiveComplete:(text:string)=>string;download:()=>void}) {

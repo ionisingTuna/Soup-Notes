@@ -6,7 +6,7 @@ export default function ColourSync({note,complete,undo}:Props){
  const [active,setActive]=useState(false),[status,setStatus]=useState(''),[symbol,setSymbol]=useState(4),[slow,setSlow]=useState(false),[rear,setRear]=useState(false);
  const [progress,setProgress]=useState<{done:number;total:number}|null>(null);
  const bytes=new TextEncoder().encode(note), allowed=bytes.length<=colourLimit;
- useEffect(()=>{const d=panel.current;if(active&&!d?.open)d?.showModal();else if(!active&&d?.open)d.close();},[active]);
+ useEffect(()=>{const d=panel.current;try{if(active&&!d?.open)d?.showModal();else if(!active&&d?.open)d.close();}catch{run.current?.();setActive(false);setStatus('This browser could not open the colour screen. Try Camera, Sound or .txt.');}},[active]);
  useEffect(()=>{const hide=()=>{if(document.hidden&&run.current){run.current();setActive(false);setStatus('Colour Sync stopped when the app was hidden.');}};document.addEventListener('visibilitychange',hide);return()=>{document.removeEventListener('visibilitychange',hide);run.current?.();};},[]);
  function cancel(){run.current?.();setActive(false);setStatus('Colour Sync stopped.');}
  async function start(){
@@ -32,6 +32,7 @@ export default function ColourSync({note,complete,undo}:Props){
    let candidate=-1,stable=0;
    scan=window.setInterval(()=>{
     if(v.readyState<2||!v.videoWidth)return;
+    try{
     const w=v.videoWidth*.12,h=v.videoHeight*.12;ctx.drawImage(v,(v.videoWidth-w)/2,(v.videoHeight-h)/2,w,h,0,0,16,16);
     const p=ctx.getImageData(0,0,16,16).data;let r=0,g=0,b=0;for(let i=0;i<p.length;i+=4){r+=p[i];g+=p[i+1];b+=p[i+2];}
     const s=colourSymbol(r/256,g/256,b/256);if(s===candidate)stable++;else{candidate=s;stable=1;}
@@ -40,6 +41,7 @@ export default function ColourSync({note,complete,undo}:Props){
     if(packet?.kind===1&&packet.id!==id&&(peer===undefined||peer===packet.id)){peer=packet.id;incoming=packet.text;setStatus('Received your peer’s note. Waiting for their confirmation…');}
     if(packet?.kind===2&&packet.id===id)peerAck=true;
     if(incoming!==undefined&&peerAck&&!applied){applied=incoming?complete(incoming):'Colour Sync finished. No incoming lines.';setStatus('Both transfers verified. Keep pointing the cameras while the last confirmations repeat.');}
+    }catch{finish(applied||'Could not read the camera frames. Nothing merged. Try Camera, Sound or .txt.');}
    },75);
    timeout=window.setTimeout(()=>finish(applied||'Colour Sync timed out. No changes made. Try Camera, Sound or .txt.'),12*60_000);
    setStatus('Aim at the middle of the other device’s colour screen. Keep both screens awake.');

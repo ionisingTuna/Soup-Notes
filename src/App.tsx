@@ -1,3 +1,4 @@
+import SyncBoundary from './SyncBoundary';
 import { clearSoundCheckpoint } from './sound-checkpoint';
 import { compareIncoming } from './merge';
 import { birthdayAnswer } from './birthdays';
@@ -385,7 +386,7 @@ export default function App() {
   return (
     <main className={`page text-${size}`} onKeyDown={e=>{ if(!e.altKey || e.ctrlKey || e.metaKey) return; const keys:Record<string,()=>void>={a:()=>backToNotes(true),f:()=>document.querySelector<HTMLInputElement>('[aria-label="Find in note"]')?.focus(),q:()=>openAsk(true),r:rankNote,u:undo,p:()=>window.print(),s:download};if(keys[e.key.toLowerCase()]){e.preventDefault();keys[e.key.toLowerCase()]();}}}>
       <header><div className="header-strip"><span title={`Release ${release.version}`}>V.{release.version.split('.').at(-1)}</span><span>{shell ? 'OFFLINE SHELL READY' : 'BROWSER EDITION'}</span></div><h1>{composer==='ask'?'ASK':'SOUP NOTES'}</h1></header>
-      {composer==='add'&&showSync&&<section className="box" aria-label="Sync"><Transfer note={textOf(data.lines)} receiveComplete={receiveCompleteSync} undoSync={undoSync} preview={text=>{previewText(text,'merge');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} download={download}/></section>}
+      {composer==='add'&&showSync&&<section className="box" aria-label="Sync"><SyncBoundary><Transfer note={textOf(data.lines)} receiveComplete={receiveCompleteSync} undoSync={undoSync} preview={text=>{previewText(text,'merge');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} download={download}/></SyncBoundary></section>}
       {newVersion&&<p className="notice" role="status">New version available. <button className="secondary" onClick={()=>location.reload()}>RELOAD APP</button></p>}
       {composer==='add'&&<>
       <section className="box compact" aria-labelledby="capture"><h2 id="capture">CAPTURE</h2>
