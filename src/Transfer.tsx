@@ -12,7 +12,7 @@ import { pairedChunkBytes as chunkBytes } from './sound-protocol';
 const CameraSync=lazy(()=>import('./CameraSync'));
 
 export function Transfer({note,meta,preview,receiveComplete,undoSync,download}:{note:string;meta?:string;undoSync:()=>boolean;preview:(text:string)=>void;receiveComplete:(text:string)=>string;download:()=>void}) {
-  const [mode,setMode]=useState<'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'|'colourgrid'>('colourgrid');
+  const [mode,setMode]=useState<'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'|'colourgrid'>('wifi');
   function changeMode(next:'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'|'colourgrid'){setMode(next);}
   const [saved,setSaved]=useState(loadSoundCheckpoint);
   const [localStatus,setLocalStatus]=useState('');
@@ -44,12 +44,12 @@ export function Transfer({note,meta,preview,receiveComplete,undoSync,download}:{
     if(!navigator.share || !navigator.canShare?.({files:[file]})){download();setStatus('Share sheet unavailable. Downloaded the text file instead.');return;}
     try {await navigator.share({files:[file],title:'Soup Notes'});}catch(e){if(!(e instanceof Error && e.name==='AbortError'))setStatus('Could not share. Download the text file instead.');}
   }
-  const modesRow=<div className="row wrap">{(['colourgrid','wifi'] as const).map(option=><button key={option} className="secondary" aria-pressed={mode===option} onClick={()=>changeMode(option)}>{option==='wifi'?'WI-FI SYNC':'COLOUR GRID'}</button>)}</div>;
+  const modesRow=<div className="row wrap">{(['wifi'] as const).map(option=><button key={option} className="secondary" aria-pressed={mode===option} onClick={()=>changeMode(option)}>WI-FI SYNC</button>)}</div>;
   const statusLine=status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undoSync()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>;
   const textAndQr=<details><summary>Text and QR</summary><div className="row wrap small"><button className="secondary" disabled={!note} onClick={()=>void share()}>SHARE .TXT</button><button className="secondary" disabled={!note || bytes>600} onClick={()=>{if(qr?.note===note){setQr(null);return;}void QRCode.toDataURL(note,{errorCorrectionLevel:'M',width:300,margin:4}).then(url=>setQr({note,url})).catch(()=>setStatus('Could not make a QR code. Use Share .txt instead.'));}}>{qr?.note===note?'HIDE QR':'SHOW QR'}</button></div>
     {qr?.note===note && <figure><img src={qr.url} width="300" height="300" alt="QR code containing the note as plain text"/><figcaption>Scan with a reader that supports plain-text QR, then paste the text on the other device. Anyone who scans it can read the note.</figcaption></figure>}
     <label>PASTE FROM ANOTHER DEVICE<textarea aria-label="Paste transferred note" value={paste} onChange={e=>setPaste(e.target.value)} maxLength={120000} spellCheck={false} autoComplete="off"/></label><button className="secondary" disabled={!paste.trim()} onClick={()=>preview(paste)}>PREVIEW PASTED NOTE</button></details>;
-  return <section className="transfer no-print" aria-labelledby="transfer"><h2 id="transfer">SYNC</h2>
+  return <section className="transfer no-print" aria-labelledby="transfer"><h2 id="transfer">{mode==='wifi'?'WI-FI SYNC':'SYNC'}</h2>
     {mode==='sound'?<>
     <p className="meta">Press Sync on both devices and keep them close. New lines are added, duplicates skipped, nothing deleted. The app picks the tones itself. Sync keeps running while you use Notes or Ask; it pauses if you switch apps or lock the screen. Background Sync uses only the highest tones (17–19 kHz). Some people and some pets can still hear these; they are the quietest the app has.</p>
     <div className="row wrap"><button className="sync-big" disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>both()}>{active?'SYNCING…':'SYNC'}</button>{saved&&!active&&<><button onClick={()=>{const checkpoint=loadSoundCheckpoint();if(checkpoint?.quiet)startSoundSync(undefined,false,checkpoint);else if(checkpoint){discard();setStatus('That audible-only attempt ended. Start a new Sync on both devices.');}else{discard();setStatus('Saved progress expired. Start a new sync.');}}}>RESUME SYNC</button><button className="secondary" onClick={()=>{discard();setStatus('Saved sync discarded. No changes made.');}}>DISCARD PROGRESS</button></>}{active&&<button className="secondary" onClick={stop}>CANCEL</button>}{!active&&<button className="secondary" disabled={!navigator.mediaDevices?.getUserMedia} onClick={()=>both(undefined,true)}>BACKGROUND SYNC</button>}</div>
@@ -77,8 +77,7 @@ export function Transfer({note,meta,preview,receiveComplete,undoSync,download}:{
     </details>
     <p className="meta">{bytes ? `${bytes.toLocaleString()} bytes · ${estimate} of sound per device before compression, plus pairing and retries. ` : ''}QR supports up to 600 bytes. For long notes, text transfer is faster.</p>
     </>:<>
-    <p className="meta">Colour Grid is silent: both phones show and scan QR codes at the same time. Wi-Fi Sync needs both phones on the same network. Update both devices to sync changes and deletions.</p>
-    {modesRow}
+    {mode!=='wifi'&&modesRow}
     <Suspense fallback={<p>Opening camera tools…</p>}>{mode==='wifi'?<LanSync note={note} meta={meta} complete={receiveComplete} undo={undoSync}/>:mode==='colour'?<ColourSync note={note} complete={receiveComplete} undo={undoSync}/>:<CameraSync key={mode} grid={mode==='grid'||mode==='turns'||mode==='colourgrid'} simultaneous={mode==='colourgrid'} turns={mode==='turns'} colour={mode==='cqr'} mixed={mode==='mixed'} note={note} meta={meta} complete={receiveComplete} undo={undoSync}/>}</Suspense>
 
     {mode!=='colourgrid'&&mode!=='wifi'&&textAndQr}

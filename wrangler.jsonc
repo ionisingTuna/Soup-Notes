@@ -1,6 +1,32 @@
 {
   "name": "soup-notes",
   "compatibility_date": "2026-12-14",
-  "build": {"command": "npm run build"},
-  "assets": {"directory": "./dist", "not_found_handling": "single-page-application"}
+  "build": {
+    "command": "npm run build"
+  },
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "main": "worker/index.mjs",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "PAIRINGS",
+        "class_name": "PairingRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "pairing-v1",
+      "new_sqlite_classes": [
+        "PairingRoom"
+      ]
+    }
+  ]
 }
