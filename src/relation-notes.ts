@@ -71,3 +71,42 @@ export function bornAnswer<S extends {id:string;text:string}>(q:string,lines:S[]
  if(seen.size<=3)return {kind:'ok' as const,hits,answer:[...seen.values()].reverse().join(', ')};
  return {kind:'conflict' as const,hits};
 }
+const irregular:Record<string,string>={
+ take:'take|takes|took|taking',go:'go|goes|went|going',eat:'eat|eats|ate|eating',drink:'drink|drinks|drank|drinking',
+ have:'have|has|had|having',do:'do|does|did|doing',buy:'buy|buys|bought|buying',make:'make|makes|made|making',
+ get:'get|gets|got|getting',see:'see|sees|saw|seeing',know:'know|knows|knew|knowing',wear:'wear|wears|wore|wearing',
+ use:'use|uses|used|using',take2:'x',
+};
+const negation=/\b(?:don't|do not|doesn't|does not|didn't|did not|never|no longer|stopped|quit|gave up|had to stop)\b/i;
+export function yesNoQuestion(q:string){
+ const clean=tidy(q).replace(/[?.!]+$/,'');
+ const m=clean.match(/^(?:do|does|did|am i|is|are|was|were|have|has|had|can i|could|should|will|would)\s+([\p{L}\p{M}][\p{L}\p{M}' -]{1,80})$/iu);
+ if(!m)return null;
+ const rest=m[1].trim().split(/\s+/);
+ if(rest.length<2)return null;
+ const first=rest[0].toLowerCase();
+ const self=first==='i'||first==='me'||first==='my'||first==='we';
+ const verbIndex=self?1:rest.findIndex(w=>w.toLowerCase() in irregular||/e$|s$/.test(w.toLowerCase()));
+ if(verbIndex<0||verbIndex>=rest.length-1)return null;
+ const who=self?null:rest.slice(0,verbIndex).join(' ');
+ const verb=rest[verbIndex].toLowerCase().replace(/s$/,'');
+ const object=rest.slice(verbIndex+1).join(' ').replace(/^(?:any|a|an|the|my)\s+/i,'');
+ if(!object)return null;
+ return {who,verb,object};
+}
+export function yesNoAnswer<S extends {id:string;text:string}>(q:string,lines:S[]){
+ const parsed=yesNoQuestion(q);if(!parsed)return null;
+ const verbPattern=new RegExp(`\\b(?:${irregular[parsed.verb]??`${parsed.verb}e?s?|${parsed.verb.replace(/e$/,'')}ing|${parsed.verb}ed`})\\b`,'iu');
+ const objectWords=parsed.object.toLowerCase().split(/\s+/).filter(w=>w.length>1);
+ if(!objectWords.length)return null;
+ let candidates=parsed.who?personNotes(parsed.who,lines):lines;
+ const hits=candidates.filter(line=>{
+  const text=line.text.toLowerCase();
+  return verbPattern.test(text)&&objectWords.every(w=>text.includes(w));
+ });
+ if(!hits.length)return {kind:'none' as const};
+ const negative=hits.filter(l=>negation.test(l.text));
+ const positive=hits.filter(l=>!negation.test(l.text));
+ if(negative.length&&positive.length)return {kind:'conflict' as const,hits:[positive[0],negative[0]]};
+ return {kind:'ok' as const,hits,answer:negative.length?'No':'Yes'};
+}
