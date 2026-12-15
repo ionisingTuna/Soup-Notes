@@ -15,7 +15,7 @@ import release from '../public/release.json';
 import { AiError, describeFailure } from './ai-errors';
 import { useEffect, useRef, useState } from 'react';
 import { BackupTools } from './BackupTools';
-import { LineContent,NoteTools } from './note-tools';
+import { LineContent } from './note-tools';
 import { dueDate,isDueSoon,lineCount } from './note-rules';
 import { matches } from './search';
 import { Transfer } from './Transfer';
@@ -603,7 +603,6 @@ export default function App() {
       <p className="meta">Notes, undo history and deletion history are encrypted in this browser. New backups are encrypted and need their passphrase. Wi-Fi sync encrypts pairing details and sends notes over an encrypted direct connection. Display settings and files already exported as plain text are not passphrase-encrypted.</p>
       <section aria-label="More tools"><div className="row wrap small"></div>
 <p className="meta">{data.lines.length} total · {doneThisWeek} done this week{data.updated ? ` · ${new Date(data.updated).toLocaleString()}` : ''}</p>
-      <NoteTools text={textOf(data.lines)} preview={(text,before)=>{previewText(text,'edit',before);requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}}/>
       <BackupTools text={lockActive()?'':textOf(data.lines)} preview={text=>{previewText(text,'replace');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} reset={reset} canReset={!!(data.lines.length||setup)}/>{offlineLink && <p className="meta">Use your browser's install or add-to-home-screen menu. The installed icon opens in quick capture. Offline use needs the first online visit; AI needs its separate setup.</p>}<p className="meta">Version {release.version}</p></section>
       </section>
       <section className="box note-box" aria-labelledby="note"><h2 id="note" tabIndex={-1}>YOUR NOTE</h2>
