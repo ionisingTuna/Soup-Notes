@@ -1,6 +1,6 @@
 // Keep enough screen pixels for QR modules and its quiet zone. There is no
 // fixed number of rows: the screen, remaining chunks and measured reads decide.
-const minModulePixels=2.5;
+const minModulePixels=2.2;
 export function gridSide(screenPixels:number,modules:number,chunks:number){
  return Math.max(1,Math.min(Math.floor(screenPixels/((modules+8)*minModulePixels)),Math.floor(Math.sqrt(chunks))));
 }
