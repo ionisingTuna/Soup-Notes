@@ -42,3 +42,41 @@ export async function openTextBackup(raw:string,pass:string){
  const box=unpack(raw.trim(),domain),key=await derive(pass,box.salt);
  try{const text=decrypt(box,key,domain);if(domain==='SOUPTXT1')return text;const {note}=JSON.parse(text);return note.lines.map((l:{date?:string;text:string})=>`${l.date?`[${l.date}] `:''}${l.text}`).join('\n');}finally{key.fill(0);}
 }
+
+export const passkeySlot='soup-notes:passkey:v1';
+const passkeyAAD=enc.encode('soup-notes:passkey-wrap:v1');
+function passkeyBytes(credential:PublicKeyCredential){
+ const result=credential.getClientExtensionResults() as {prf?:{results?:{first?:ArrayBuffer}}};
+ const value=result.prf?.results?.first;
+ if(!value||value.byteLength!==32)throw new Error('Passkey encryption is unavailable here. Use your passphrase.');
+ return new Uint8Array(value);
+}
+async function getPasskey(id:Uint8Array<ArrayBuffer>,input:Uint8Array<ArrayBuffer>){
+ const credential=await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),userVerification:'required',allowCredentials:[{type:'public-key',id}],extensions:{prf:{eval:{first:input}}},timeout:60000}}) as PublicKeyCredential|null;
+ if(!credential||b64(new Uint8Array(credential.rawId))!==b64(id))throw new Error('Passkey unavailable');
+ return passkeyBytes(credential);
+}
+export async function enrollPasskey(raw:string){
+ if(!active||typeof PublicKeyCredential==='undefined')throw new Error('Passkey encryption is unavailable here.');
+ const current=active,input=crypto.getRandomValues(new Uint8Array(32));
+ const credential=await navigator.credentials.create({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),rp:{name:'Soup Notes'},user:{id:crypto.getRandomValues(new Uint8Array(32)),name:'soup-notes',displayName:'Soup Notes'},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],attestation:'none',authenticatorSelection:{residentKey:'preferred',userVerification:'required'},extensions:{prf:{}},timeout:60000}}) as PublicKeyCredential|null;
+ if(!credential)throw new Error('Passkey unavailable');
+ const id=new Uint8Array(credential.rawId),wrapping=await getPasskey(id,input);
+ try{
+  if(active!==current||!raw)throw new Error('Unlock first');
+  const nonce=crypto.getRandomValues(new Uint8Array(24)),cipher=xchacha20poly1305(wrapping,nonce,passkeyAAD).encrypt(current.key);
+  const recovered=xchacha20poly1305(wrapping,nonce,passkeyAAD).decrypt(cipher);
+  try{decrypt(unpack(raw,'SOUPDOC1'),recovered,'SOUPDOC1');}finally{recovered.fill(0);}
+  localStorage.setItem(passkeySlot,[id,input,nonce,cipher].map(b64).join(':'));
+ }finally{wrapping.fill(0);}
+}
+export async function unlockWithPasskey(raw:string){
+ const values=localStorage.getItem(passkeySlot)?.split(':');if(values?.length!==4)throw new Error('Passkey unavailable');
+ const [id,input,nonce,cipher]=values.map(un64),box=unpack(raw,'SOUPDOC1');
+ const wrapper=await getPasskey(id,input);
+ try{
+  const key=xchacha20poly1305(wrapper,nonce,passkeyAAD).decrypt(cipher);
+  try{decrypt(box,key,'SOUPDOC1');}catch(error){key.fill(0);throw error;}
+  closeLock();active={key,salt:box.salt};
+ }finally{wrapper.fill(0);}
+}

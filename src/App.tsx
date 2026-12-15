@@ -1,10 +1,10 @@
-import {closeLock,createLock,lockActive,openTextBackup,sealNote,unlockNote} from './note-lock';
+import {closeLock,createLock,lockActive,openTextBackup,sealNote,unlockNote,enrollPasskey,unlockWithPasskey,passkeySlot} from './note-lock';
 import SyncBoundary from './SyncBoundary';
 import { clearSoundCheckpoint } from './sound-checkpoint';
 import { compareIncoming, reconcile, type MetaLine } from './merge';
 import { configureSyncSession } from './sync-session';
 import { verifyCode } from './sync-verify';
-import { readTombstones, recordTombstones, sealedKey, noteRevision, writeNote, migrateNote, eraseNote } from './storage';
+import { readTombstones, recordTombstones, sealedKey, noteRevision, writeNote, migrateNote, finishMigration, eraseNote } from './storage';
 import { birthdayAnswer,birthdayEntries,isBirthdayList } from './birthdays';
 import release from '../public/release.json';
 import { AiError, describeFailure } from './ai-errors';
@@ -30,7 +30,8 @@ const offlineLink = typeof navigator !== 'undefined' && 'serviceWorker' in navig
 export default function App() {
   const [clock, setClock] = useState(Date.now);
   const [locked,setLocked]=useState(()=>!!localStorage.getItem(sealedKey)&&!lockActive());
-  const [lockForm,setLockForm]=useState(false),[pass,setPass]=useState(''),[repeat,setRepeat]=useState(''),[lockError,setLockError]=useState(''),[locking,setLocking]=useState(false);
+  const [pass,setPass]=useState(''),[repeat,setRepeat]=useState(''),[lockError,setLockError]=useState(''),[locking,setLocking]=useState(false);
+  const [hasPasskey,setHasPasskey]=useState(()=>!!localStorage.getItem(passkeySlot));
   const [backupPending,setBackupPending]=useState('');
   const [initial] = useState(readNote);
   const current = useRef(initial);
@@ -67,7 +68,6 @@ export default function App() {
   const [answer, setAnswer] = useState<AnswerResult | null>(null);
   const [, setSuggestions] = useState<string[]>([]);
   const [target, setTarget] = useState({id:'', delay:0});
-  const [showMore,setShowMore] = useState(false);
   const [rowMenu,setRowMenu] = useState('');
   const [fromAnswer,setFromAnswer] = useState('');
   const [showHelp, setShowHelp] = useState(false);
@@ -282,24 +282,28 @@ export default function App() {
     if (commit(sorted)) setNotice('Reordered by use. Undo restores the previous order.');
   }
   function download(){
-   if(!lockActive()){setLockForm(true);requestAnimationFrame(()=>document.querySelector('#note-lock')?.scrollIntoView({block:'center'}));return;}
+   if(!lockActive())return;
    const data=sealNote(textOf(current.current.note.lines),'SOUPTXT1');
    const url=URL.createObjectURL(new Blob([data],{type:'text/plain;charset=utf-8'}));
    const a=document.createElement('a');a.href=url;a.download='soup-notes-encrypted.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
-  async function handleLock(){
+  async function handleLock(byPasskey=false){
    setLockError('');setLocking(true);
    try{
-    if(locked){const raw=localStorage.getItem(sealedKey);if(!raw)throw new Error('Missing note');await unlockNote(raw,pass);}
+    if(locked){const raw=localStorage.getItem(sealedKey);if(!raw)throw new Error('Missing note');if(byPasskey)await unlockWithPasskey(raw);else await unlockNote(raw,pass);finishMigration();}
     else{
      if(pass!==repeat)throw new Error('Passphrases do not match.');
      if(pass.length<12)throw new Error('Use at least 12 characters.');
      await createLock(pass);migrateNote(current.current.raw);
     }
     const opened=readNote();if(opened.error)throw new Error('Unreadable note');
-    current.current=opened;setData(opened.note);setFailure(false);setLocked(false);setLockForm(false);setPass('');setRepeat('');setNotice(locked?'':'Note is encrypted in this browser.');
-   }catch(e){closeLock();setLockError(locked?'Could not unlock. Check your passphrase.':e instanceof Error&&['Passphrases do not match.','Use at least 12 characters.'].includes(e.message)?e.message:'Could not enable encryption. The previous note was kept.');}
+    current.current=opened;setData(opened.note);setFailure(false);setLocked(false);setPass('');setRepeat('');setNotice(locked?'':'Note is encrypted in this browser.');
+   }catch(e){closeLock();setLockError(locked?(byPasskey?'Passkey could not unlock this note. Use your passphrase.':'Could not unlock. Check your passphrase.'):e instanceof Error&&['Passphrases do not match.','Use at least 12 characters.'].includes(e.message)?e.message:'Could not enable encryption. The previous note was kept.');}
    finally{setLocking(false);}
+  }
+  async function addPasskey(){
+   setLocking(true);setLockError('');try{const raw=localStorage.getItem(sealedKey);if(!raw)throw new Error();await enrollPasskey(raw);setHasPasskey(true);setNotice('Passkey added on this browser. Keep your passphrase for backups and recovery.');}
+   catch{setLockError('Passkey encryption could not be enabled. Your passphrase still works.');}finally{setLocking(false);}
   }
   async function restoreBackup(){
    setLockError('');setLocking(true);try{const text=await openTextBackup(backupPending,pass);setBackupPending('');setPass('');previewText(text,'merge');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}
@@ -447,7 +451,7 @@ export default function App() {
   function openAsk(focus=false){requestAnimationFrame(()=>{const el=document.querySelector<HTMLElement>(focus?'[aria-label="Question"]':'#ask');el?.focus({preventScroll:true});el?.scrollIntoView({block:'center'});});}
   function backToNotes(focus=false){requestAnimationFrame(()=>{const el=focus?entryRef.current:document.querySelector<HTMLElement>('#note');el?.focus({preventScroll:true});el?.scrollIntoView({block:'nearest'});});}
   function backToAnswer(id:string){requestAnimationFrame(()=>{const source=document.getElementById(`source-${id}`);source?.focus({preventScroll:true});source?.scrollIntoView({block:'center'});});setFromAnswer('');}
-  const saveLabel = failure ? 'BROWSER SAVE UNAVAILABLE' : data.updated ? 'SAVED ON THIS DEVICE' : 'NO LINES SAVED YET';
+  const saveLabel = failure ? 'SAVE UNAVAILABLE' : 'ENCRYPTED ON THIS DEVICE';
   const renderLines=(rows:Line[])=>(
         <ol className="lines">
           {rows.map(line => <li tabIndex={-1} id={`line-${line.id}`} key={line.id} onTouchStart={e=>{const t=e.touches[0];swipe.current=t?{x:t.clientX,y:t.clientY}:null;}} onTouchEnd={e=>{const start=swipe.current,t=e.changedTouches[0];swipe.current=null;if(!start||!t||multiple||editing)return;const dx=t.clientX-start.x,dy=t.clientY-start.y;if(Math.abs(dx)<75||Math.abs(dy)>35)return;if(dx>0&&/^\[[xX ]\]\s/.test(line.text))toggleDone(line);else if(dx<0)setRowMenu(line.id);}} className={`${line.pinned?'pinned':''} ${done(line)?'done':''} ${staleOnly?'stale':''} ${fromAnswer===line.id?'cited':''} ${editing?.id===line.id?'editing':''}`}>
@@ -467,21 +471,21 @@ export default function App() {
   );
   const lockPanel=<section className="box" id="note-lock" aria-label="Note encryption">
    {locked?<h2>Unlock Soup Notes</h2>:<h2>Encrypt your note</h2>}
-   <p>{locked?'Enter your passphrase to open the notes on this device.':'Choose a passphrase. This encrypts notes, undo history and deletions in this browser, and lets you download encrypted backups. Keep the passphrase somewhere safe. There is no reset that retains the notes.'}</p>
+   <p>{locked?'Unlock the notes on this device.':'Choose a passphrase. This encrypts notes, undo history and deletions in this browser, and lets you download encrypted backups. Keep the passphrase somewhere safe. There is no reset that retains the notes.'}</p>
    <form onSubmit={e=>{e.preventDefault();void handleLock();}}>
     <label>Passphrase <input type="password" aria-label="Note passphrase" autoComplete={locked?'current-password':'new-password'} value={pass} maxLength={256} onChange={e=>setPass(e.target.value)} required/></label>
     {!locked&&<label>Repeat passphrase <input type="password" aria-label="Repeat note passphrase" autoComplete="new-password" value={repeat} maxLength={256} onChange={e=>setRepeat(e.target.value)} required/></label>}
     <button disabled={locking}>{locked?'UNLOCK':'ENCRYPT NOTE'}</button>
-    {!locked&&<button type="button" className="secondary" onClick={()=>{setLockForm(false);setPass('');setRepeat('');setLockError('');}}>CANCEL</button>}
+    {locked&&hasPasskey&&<button type="button" className="secondary" disabled={locking} onClick={()=>void handleLock(true)}>UNLOCK WITH PASSKEY</button>}
+
    </form>{lockError&&<p role="status">{lockError}</p>}
   </section>;
-  if(locked)return <main className="page"><header className="app-header"><div className="app-title"><h1>Soup Notes</h1><span className="app-version">V.{release.version.split('.').at(-1)}</span></div></header>{lockPanel}</main>;
+  if(locked||!lockActive())return <main className="page"><header className="app-header"><div className="app-title"><h1>Soup Notes</h1><span className="app-version">V.{release.version.split('.').at(-1)}</span></div></header>{lockPanel}</main>;
   return (
     <main className={`page text-${size}`} onKeyDown={e=>{ if(!e.altKey || e.ctrlKey || e.metaKey) return; const keys:Record<string,()=>void>={a:()=>backToNotes(true),f:()=>document.querySelector<HTMLInputElement>('[aria-label="Find in note"]')?.focus(),q:()=>openAsk(true),r:rankNote,u:undo,s:download};if(keys[e.key.toLowerCase()]){e.preventDefault();keys[e.key.toLowerCase()]();}}}>
       <header className="app-header"><div className="app-title"><h1>Soup Notes</h1><span className="app-version" title={`Release ${release.version}${shell?' · Available offline':''}`}>V.{release.version.split('.').at(-1)}</span></div>
       </header>
       {newVersion&&<p className="notice" role="status">New version available. <button className="secondary" onClick={()=>location.reload()}>RELOAD APP</button></p>}
-      {lockForm&&lockPanel}
       <div className="top-controls no-print">
       <section className="box capture-box" aria-label="Add to your note">
         <form className="capture-row capture-inline" onSubmit={e=>{e.preventDefault();add();}}>
@@ -517,24 +521,26 @@ export default function App() {
       </section>
       <section className="box" aria-label="Sync"><SyncBoundary><Transfer note={textOf(data.lines)} meta={syncMeta()} receiveComplete={receiveCompleteSync} undoSync={undoSync} preview={text=>{previewText(text,'merge');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} download={download}/></SyncBoundary></section>
       </div>
-      <details className="more box" open={showMore} onToggle={e=>setShowMore(e.currentTarget.open)}><summary>MORE</summary>
-      {showMore && <><details className="more-group"><summary>View and order</summary><section className="more-tools" aria-label="Note tools"><div className="row wrap small"><button className="secondary" aria-pressed={tasksOnly} onClick={()=>{setTasksOnly(!tasksOnly);setFocusId('');}}>OPEN TO-DOS</button><button className="secondary" aria-pressed={dueOnly} onClick={()=>{setDueOnly(!dueOnly);setFocusId('');}}>DUE SOON</button></div>
-        <div className="row wrap small"><button className="secondary" disabled={!open.length && !focusId} aria-pressed={!!focusId} onClick={focusTask}>{focusId?'EXIT FOCUS':'FOCUS ONE TO-DO'}</button><button className="secondary" aria-pressed={heatmap} onClick={()=>{setHeatmap(!heatmap);setSetting('soup-heatmap',heatmap?'no':'yes');}}>USE MARKERS</button><button className="secondary" disabled={!data.lines.some(l=>done(l)&&!l.pinned)} onClick={archive}>ARCHIVE DONE</button></div>
-        <div className="row wrap small"><button className="secondary" disabled={data.lines.length < 2} onClick={rankNote}>RANK BY USE</button><button className="secondary" disabled={!data.history.length} onClick={undo}>UNDO</button><label>TEXT SIZE <select aria-label="Text size" value={size} onChange={e=>{setSize(e.target.value);setSetting('soup-text-size',e.target.value);}}><option value="normal">Default</option><option value="large">Large</option><option value="larger">Largest</option></select></label></div>
-        {staleLines.length>0 && <p className="meta">{staleLines.length} untouched for 90+ days. {clock-staleSeen>=7*86_400_000 && <strong>WEEKLY REVIEW · </strong>}<button className="secondary" aria-pressed={staleOnly} onClick={()=>{setFilter('');setFocusId('');setTasksOnly(false);setStaleOnly(!staleOnly);const now=Date.now();setStaleSeen(now);setSetting('soup-stale-seen',String(now));}}>{staleOnly?'SHOW ALL':'REVIEW STALE LINES'}</button></p>}<p className="meta">{data.lines.length} total · {doneThisWeek} done this week{data.updated ? ` · ${new Date(data.updated).toLocaleString()}` : ''}</p>
+      <section className="box tools-strip" aria-label="Note and backup tools"><section className="more-tools" aria-label="Note tools"><div className="row wrap small"><button className="secondary" aria-pressed={tasksOnly} onClick={()=>{setTasksOnly(!tasksOnly);setFocusId('');}}>OPEN TO-DOS</button><button className="secondary" aria-pressed={dueOnly} onClick={()=>{setDueOnly(!dueOnly);setFocusId('');}}>DUE SOON</button></div>
+        <div className="row wrap small"><button className="secondary" disabled={data.lines.length < 2} onClick={rankNote}>RANK BY USE</button><button className="secondary" disabled={!data.history.length} onClick={undo}>UNDO</button></div>
+        {staleLines.length>0 && <p className="meta">{staleLines.length} untouched for 90+ days. {clock-staleSeen>=7*86_400_000 && <strong>WEEKLY REVIEW · </strong>}<button className="secondary" aria-pressed={staleOnly} onClick={()=>{setFilter('');setFocusId('');setTasksOnly(false);setStaleOnly(!staleOnly);const now=Date.now();setStaleSeen(now);setSetting('soup-stale-seen',String(now));}}>{staleOnly?'SHOW ALL':'REVIEW STALE LINES'}</button></p>}
         <div className="row wrap small"><button className="secondary" disabled={!data.lines.length} aria-pressed={multiple} onClick={()=>{setMultiple(!multiple);setSelected([]);}}>{multiple?'EXIT SELECTION':'SELECT LINES'}</button></div>
-        </section></details><details className="more-group"><summary>Backup and share</summary>
+        </section><section aria-label="Backup and lock">
         <div className="row wrap small">
-         {!lockActive()?<button className="secondary" onClick={()=>{setLockForm(true);requestAnimationFrame(()=>document.querySelector('#note-lock')?.scrollIntoView({block:'center'}));}}>SET PASSPHRASE</button>:<><button className="secondary" onClick={download}>DOWNLOAD ENCRYPTED .TXT</button><button className="secondary" onClick={()=>location.reload()}>LOCK NOTES</button></>}
+         <button className="secondary" onClick={download}>ENCRYPTED BACKUP</button><button className="secondary" onClick={()=>location.reload()}>LOCK NOTES</button>
+         {!hasPasskey&&typeof PublicKeyCredential!=='undefined'&&<button className="secondary" disabled={locking} onClick={()=>void addPasskey()}>ADD PASSKEY</button>}
+
          <button className="secondary" onClick={()=>importRef.current?.click()}>IMPORT .TXT</button>
          <input hidden type="file" ref={importRef} accept="text/plain,.txt" onChange={async e=>{const el=e.currentTarget;const f=el.files?.[0];el.value='';if(!f)return;if(f.size>8000000)return setNotice('This backup is too large.');try{const text=await f.text();if(text.startsWith('SOUPTXT1:')||text.startsWith('SOUPDOC1:')){setPass('');setLockError('');setBackupPending(text);}else previewText(text,'merge');}catch{setNotice('Could not read the backup.');}}}/>
         </div>
         {backupPending&&<form onSubmit={e=>{e.preventDefault();void restoreBackup();}}><label>Backup passphrase <input type="password" aria-label="Encrypted text passphrase" autoComplete="off" value={pass} onChange={e=>setPass(e.target.value)} required/></label><button disabled={locking}>DECRYPT FOR PREVIEW</button><button type="button" className="secondary" onClick={()=>{setBackupPending('');setPass('');setLockError('');}}>CANCEL</button>{lockError&&<p role="status">{lockError}</p>}</form>}
-      </details>
-      <details className="more-group"><summary>Advanced</summary>
+      {lockError&&!backupPending&&<p role="status">{lockError}</p>}</section>
+      <details className="more-group"><summary>Advanced tools</summary>        <div className="row wrap small"><button className="secondary" disabled={!open.length && !focusId} aria-pressed={!!focusId} onClick={focusTask}>{focusId?'EXIT FOCUS':'FOCUS ONE TO-DO'}</button><button className="secondary" aria-pressed={heatmap} onClick={()=>{setHeatmap(!heatmap);setSetting('soup-heatmap',heatmap?'no':'yes');}}>USE MARKERS</button><button className="secondary" disabled={!data.lines.some(l=>done(l)&&!l.pinned)} onClick={archive}>ARCHIVE DONE</button></div>
+<div className="row wrap small"><label>TEXT SIZE <select aria-label="Text size" value={size} onChange={e=>{setSize(e.target.value);setSetting('soup-text-size',e.target.value);}}><option value="normal">Default</option><option value="large">Large</option><option value="larger">Largest</option></select></label></div>
+<p className="meta">{data.lines.length} total · {doneThisWeek} done this week{data.updated ? ` · ${new Date(data.updated).toLocaleString()}` : ''}</p>
       <NoteTools text={textOf(data.lines)} preview={(text,before)=>{previewText(text,'edit',before);requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}}/>
-      <BackupTools text={lockActive()?'':textOf(data.lines)} preview={text=>{previewText(text,'replace');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} reset={reset} canReset={!!(data.lines.length||setup)}/><div className="row wrap small"><details><summary>Keyboard</summary><p>Tab reaches all controls. Alt+A capture, Alt+F find, Alt+Q ask, Alt+R sort, Alt+U undo, Alt+S encrypted export.</p></details></div>{offlineLink && <><button className="secondary" aria-expanded={showHelp} onClick={()=>setShowHelp(!showHelp)}>HOME-SCREEN HELP</button>{showHelp&&<p>Use your browser's install or add-to-home-screen menu. The installed icon opens in quick capture. Offline use needs the first online visit; AI needs its separate setup.</p>}</>}<p className="meta">Version {release.version}</p></details></>}
-      </details>
+      <BackupTools text={lockActive()?'':textOf(data.lines)} preview={text=>{previewText(text,'replace');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} reset={reset} canReset={!!(data.lines.length||setup)}/><div className="row wrap small"><details><summary>Keyboard</summary><p>Tab reaches all controls. Alt+A capture, Alt+F find, Alt+Q ask, Alt+R sort, Alt+U undo, Alt+S encrypted export.</p></details></div>{offlineLink && <><button className="secondary" aria-expanded={showHelp} onClick={()=>setShowHelp(!showHelp)}>HOME-SCREEN HELP</button>{showHelp&&<p>Use your browser's install or add-to-home-screen menu. The installed icon opens in quick capture. Offline use needs the first online visit; AI needs its separate setup.</p>}</>}<p className="meta">Version {release.version}</p></details>
+      </section>
       <section className="box note-box" aria-labelledby="note"><h2 id="note" tabIndex={-1}>YOUR NOTE</h2>
         <div className="row wrap"><input aria-label="Find in note" placeholder="Find a line" value={filter} onChange={e=>{setFilter(e.target.value);setFocusId('');}} autoComplete="off" spellCheck={false}/></div>
         <p className="meta" role="status">{visible.length} {visible.length===1?'line':'lines'} · {saveLabel}</p>
@@ -557,7 +563,7 @@ export default function App() {
       </section>
       {notice==='Line deleted.'&&<div className="delete-undo no-print"><span role="status">Line deleted.</span><button type="button" className="secondary" onClick={undo}>UNDO DELETE</button></div>}
       <pre className="print-note">{textOf(data.lines)}</pre>
-      <footer><p>{lockActive()?'Your note is encrypted in this browser. Keep an encrypted backup.':'Your note is not encrypted in this browser yet. Set a passphrase in More.'}</p></footer>
+
     </main>
   );
 }

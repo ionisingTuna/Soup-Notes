@@ -83,7 +83,8 @@ export default function LanSync({note,meta,complete,undo}:{note:string;meta?:str
  function connect(channel:RTCDataChannel,pc:RTCPeerConnection,role:'offer'|'answer',device?:PairedDevice,approved=false){
   let outgoing:Uint8Array<ArrayBuffer>|undefined;
   const parts:Uint8Array<ArrayBuffer>[]=[];
-  let expected=-1,received=0,remote='',remoteDone=false,ack=false,finished=false,sent=false,authorized=false,localOK=false,peerOK=false,identifying=false;
+  let expected=-1,received=0,remote='',remoteDone=false,ack=false,finished=false,peerApplied=false,sent=false,authorized=false,localOK=false,peerOK=false,identifying=false;
+  let result='',closing=false;
   const nonce=freshNonce(),encoder=new TextEncoder();
   channel.binaryType='arraybuffer';
   function fail(msg:string){if(peer.current===pc)reset(msg);}
@@ -99,16 +100,30 @@ export default function LanSync({note,meta,complete,undo}:{note:string;meta?:str
   function send(value:string|ArrayBuffer){try{if(typeof value==='string')channel.send(value);else channel.send(value);}catch{fail('Could not send data. No changes made.');}}
   function maybeSend(){if(sent||!outgoing||expected<0)return;sent=true;for(let i=0;i<outgoing.length;i+=step)send(outgoing.slice(i,i+step).buffer);send('end');}
   function consent(){if(localOK||peer.current!==pc)return;localOK=true;send('ready');begin();}
-  function done(){if(finished||!remoteDone||!ack)return;finished=true;clearTimeout(timer.current);setStatus(latest.current.complete(remote));}
+  function finish(){
+   if(closing||!finished||!peerApplied||peer.current!==pc)return;
+   closing=true;
+   // Give the ordered channel time to drain the local completion message.
+   const drain=()=>{if(peer.current!==pc)return;if(channel.bufferedAmount){window.setTimeout(drain,50);return;}reset(result);};
+   window.setTimeout(drain,250);
+  }
+  function done(){
+   if(finished||!remoteDone||!ack)return;
+   result=latest.current.complete(remote);finished=true;setStatus('Waiting for the other device to confirm…');
+   send('applied');clearTimeout(timer.current);timer.current=window.setTimeout(()=>{if(peer.current===pc)reset(`Other device did not confirm completion. Local result: ${result}`);},10000);
+   finish();
+  }
   channel.onopen=()=>{
    if(peer.current!==pc)return;clearTimeout(timer.current);timer.current=window.setTimeout(()=>{if(!finished)fail('Connection expired. No new changes made.');},120000);
    setMode('linked');setCode('');setQR('');setInput('');setBusy(false);setAddDevice(false);
    setStatus('Checking the other device…');
    send(JSON.stringify({device:saved.current.name,nonce}));
   };
-  channel.onclose=()=>{if(!finished)fail('Local connection closed. No new changes made.');};
+  channel.onclose=()=>{if(!finished)fail('Local connection closed. No new changes made.');else if(peer.current===pc&&!peerApplied)reset(`Other device did not confirm completion. Local result: ${result}`);};
   channel.onerror=()=>{if(!finished)fail('Local transfer failed. No changes made.');};
-  channel.onmessage=async({data})=>{if(finished||peer.current!==pc)return;try{
+  channel.onmessage=async({data})=>{if(peer.current!==pc)return;try{
+   if(data==='applied'){if(!authorized||!outgoing)throw new Error('Invalid completion');peerApplied=true;finish();return;}
+   if(finished)return;
    if(data==='ready'){peerOK=true;begin();return;}
    if(!authorized){
     if(identifying||typeof data!=='string'||data.length>256)throw new Error('Invalid device');

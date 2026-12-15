@@ -1,4 +1,4 @@
-import {lockActive,lockedMarker,readSealedNote,sealNote} from './note-lock';
+import {lockActive,lockedMarker,readSealedNote,sealNote,passkeySlot} from './note-lock';
 export type Line = { id: string; text: string; uses: number; date?: string; pinned?: boolean; doneAt?: string; created?: string; touched?: string; sample?: boolean; archiveDivider?: boolean };
 export type Note = { lines: Line[]; history: Line[][]; updated: string | null };
 export const key = 'soup-notes:document:v2';
@@ -50,8 +50,7 @@ export function writeNote(note:Note){
  if(localStorage.getItem(sealedKey)){
   if(!lockActive())throw new Error('Note locked');const raw=sealNote(JSON.stringify({note,tombs:readTombstones()}));localStorage.setItem(sealedKey,raw);return raw;
  }
- if(localStorage.getItem(key)===lockedMarker)throw new Error('Note locked');
- const raw=JSON.stringify(note);localStorage.setItem(key,raw);return raw;
+ throw new Error('Set a passphrase before saving');
 }
 export function migrateNote(expected:string|null){
  const initial=readNote();
@@ -60,10 +59,15 @@ export function migrateNote(expected:string|null){
  const cipher=sealNote(contents);if(readSealedNote(cipher)!==contents)throw new Error('Could not verify migration');
  // Keep the old note until the verified encrypted envelope is durably written.
  localStorage.setItem(sealedKey,cipher);
- try{localStorage.setItem(key,lockedMarker);}catch(e){localStorage.removeItem(sealedKey);throw e;}
+ try{finishMigration();}catch(e){if(localStorage.getItem(key)!==lockedMarker)localStorage.removeItem(sealedKey);throw e;}
+}
+// Also run after unlock, to complete cleanup if the browser closed after the encrypted write.
+export function finishMigration(){
+ if(!lockActive()||!localStorage.getItem(sealedKey))throw new Error('Missing encrypted note');
+ localStorage.setItem(key,lockedMarker);
  for(const k of [tombKey,'soup-sync-last-pair:v1',...Array.from({length:5},(_,i)=>`soup-sound-checkpoint:v${i+1}`)])localStorage.removeItem(k);
 }
-export function eraseNote(){localStorage.removeItem(key);localStorage.removeItem(sealedKey);localStorage.removeItem(tombKey);}
+export function eraseNote(){localStorage.removeItem(passkeySlot);localStorage.removeItem(key);localStorage.removeItem(sealedKey);localStorage.removeItem(tombKey);}
 
 export function readTombstones(): Tombstone[] {
   try {
