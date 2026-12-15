@@ -135,9 +135,12 @@ async function questionAnswer(question:string, lines:Source[], progress?:(status
   }
   const {data} = await embedder(question,{pooling:'mean',normalize:true});
   const candidates=lines.map((source,i)=>({source,sim:previous!.vectors[i].reduce((sum,n,j)=>sum+n*Number(data[j]),0)})).sort((a,b)=>b.sim-a.sim)
+  // Only lines the retriever scores at or above the hit threshold can ever
+  // become answers, so the answer model reads just those, not the whole note.
+  const pool=candidates.filter(({sim})=>sim>=0.35);
   const hits:{source:Source;answer:string;score:number}[]=[];
-  for(let offset=0;offset<candidates.length;offset+=8){
-    const batch=candidates.slice(offset,offset+8);
+  for(let offset=0;offset<pool.length;offset+=8){
+    const batch=pool.slice(offset,offset+8);
     const results=[]; for(const {source} of batch) results.push(await qa(question,clean(source.text)));
     for(const [index,{source,sim}] of batch.entries()){
     const context=clean(source.text);
@@ -150,7 +153,7 @@ async function questionAnswer(question:string, lines:Source[], progress?:(status
     const timeGiven = hasCalendarDate(answer) || /\b(?:\d{1,2}[:.]\d{2}|\d{1,2}\s*[ap]m|Mondays?|Tuesdays?|Wednesdays?|Thursdays?|Fridays?|Saturdays?|Sundays?|today|tomorrow|next|noon|midnight)s?\b/i.test(answer);
     if (sim>=0.35 && r.score>=0.11 && answer && normalized(answer) && (!wantsAddress || addressGiven) && (!wantsTime || timeGiven)) hits.push({source,answer,score:sim*r.score});
   }
-    if(progress)progress({kind:'scanning',checked:Math.min(offset+batch.length,lines.length),total:lines.length});
+    if(progress)progress({kind:'scanning',checked:Math.min(offset+batch.length,pool.length),total:pool.length});
   }
   hits.sort((a,b)=>b.score-a.score);
   const best=hits[0];
