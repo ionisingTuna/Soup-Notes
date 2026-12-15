@@ -7,7 +7,8 @@ try{
  const button=name=>page.getByRole('button',{name,exact:true});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(url);await page.getByRole('textbox',{name:'New line'}).fill('Lou birthday 23 December');await button('ADD').click();
- await button('ASK MODE').click();await page.getByRole('textbox',{name:'Question'}).fill('When is Lou birthday?');await button('ASK').click();await page.getByRole('button',{name:'Jump to source: Lou birthday 23 December'}).waitFor({timeout:8000});
- await button('SYNC').click();for(const name of ['CAMERA','MIXED','COLOUR','WI-FI','SOUND']){await button(name).click();assert.equal(await button(name).getAttribute('aria-pressed'),'true');}
- assert.equal(await page.locator('#recovery').isVisible(),false);assert.deepEqual(errors,[]);console.log('PASS: loads, saves, uses a note citation and opens the five Sync tabs. No media or AI model download exercised.');
+ await page.getByRole('textbox',{name:'Question'}).fill('When is Lou birthday?');await button('ASK').click();await page.getByRole('button',{name:'Jump to source: Lou birthday 23 December'}).waitFor({timeout:8000});
+ await page.getByRole('heading',{name:'WI-FI SYNC',exact:true}).waitFor();
+ for(const name of ['ASK MODE','ADD MODE','SYNC','COLOUR GRID','TAKE TURNS','SOUND'])assert.equal(await button(name).count(),0);
+ assert.equal(await page.locator('#recovery').isVisible(),false);assert.deepEqual(errors,[]);console.log('PASS: loads, saves, uses a note citation and opens Wi-Fi Sync only. No media or AI model download exercised.');
 }finally{await browser.close();}
