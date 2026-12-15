@@ -50,3 +50,4 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}.note-box 
 .pass-change{display:grid;gap:6px;max-width:30rem}.pass-change label{display:grid;gap:3px}.pass-change input{width:100%}.pass-change p{margin:2px 0}
 .line-actions .uses{width:7ch;flex:none;text-align:right}
 .line-meta{display:block;font-size:.7rem;color:#4e4e43}
+@media(max-width:849px){.line-groups{display:flex;flex-direction:column}.line-groups section[aria-labelledby="todo-lines"]{order:-1}}
