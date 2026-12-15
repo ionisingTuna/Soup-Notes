@@ -65,7 +65,7 @@ export default function App() {
   const resetSignal=useRef<BroadcastChannel|null>(null);
   const [birthdayList,setBirthdayList]=useState<ReturnType<typeof birthdayEntries<{id:string;text:string}>>|null>(null);
   const [answer, setAnswer] = useState<AnswerResult | null>(null);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [, setSuggestions] = useState<string[]>([]);
   const [target, setTarget] = useState({id:'', delay:0});
   const [showMore,setShowMore] = useState(false);
   const [rowMenu,setRowMenu] = useState('');
@@ -493,12 +493,11 @@ export default function App() {
         <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question…" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question) && !isBirthdayList(question))}>ASK</button></form>
         {scope && data.lines.some(line=>line.id===scope) && <div className="row wrap small"><span>Asking about one line.</span><button className="secondary" onClick={()=>setScope('')}>ASK WHOLE NOTE</button></div>}
 
-        <div className="row wrap small">{(!setup || ai.kind==='error') && <button onClick={()=>void ask('setup')} disabled={busy}>{ai.kind==='error'?'RETRY SETUP':'SET UP OFFLINE AI'}</button>}{setup && <button className="secondary" onClick={()=>void ask('suggest')} disabled={busy || !data.lines.length}>SUGGEST QUESTIONS</button>}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>
+        <div className="row wrap small">{(!setup || ai.kind==='error') && <button onClick={()=>void ask('setup')} disabled={busy}>{ai.kind==='error'?'RETRY SETUP':'SET UP OFFLINE AI'}</button>}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>
         {!setup && !busy && <p className="meta">One-time download: about {megabytes(EXPECTED_DOWNLOAD_BYTES)} MB.</p>}
         {setup && !busy && ai.kind !== 'error' && <p className="meta">ON-DEVICE AI SET UP · Works offline while this browser keeps its files.</p>}
         {busy && (ai.kind === 'loading' ? <><progress aria-label="AI setup progress" value={Math.min(ai.loaded,ai.total)} max={ai.total}/><p className="meta">Preparing AI · {megabytes(ai.loaded)} / {megabytes(ai.total)} MB</p></> : <p role="status">{ai.kind==='scanning'?`Checking ${ai.checked} of ${ai.total} lines…`:'Working on this device…'}</p>)}
         {ai.kind==='error' && !busy && <p className="notice app-error" role="status">{ai.message}</p>}
-        {suggestions.length > 0 && <div className="row wrap suggestions">{suggestions.map(q=><button key={q} className="secondary" disabled={busy} onClick={()=>{setQuestion(q);void ask('ask',q);}}>{q}</button>)}</div>}
         {countAnswer&&<p className="answer" role="status">{countAnswer} <small>Counted from the note without AI.</small></p>}
         {birthdayList&&<div className="answer" aria-live="polite">
           <p className="answer-label">{birthdayList.length?`${birthdayList.length} ${birthdayList.length===1?'BIRTHDAY ENTRY':'BIRTHDAY ENTRIES'}`:'NO BIRTHDAY DATES FOUND'}</p>
