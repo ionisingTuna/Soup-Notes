@@ -87,7 +87,7 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
    let phase=1,pendingOut:typeof outgoing|undefined;const doneDigests=new Set<string>();
    let peer='', peerAck=false, incomingText:string|undefined, incomingDigest='', pos=0, tick=0, firstAt=0, seenAt=0, result='', decoding=false, myVerify='', verifyDone=false;
    const single=qrScanner(),multiple=grid&&!turns?qrGridScanner():undefined,adaptiveRead=turns?adaptiveGridScanner():undefined;let reading=false;
-   const fit=new AdaptiveQR();let remoteLimit=1,peerSide=1,feedback=0,modules=0,peerFrame='',lastQuality='';
+   const fit=new AdaptiveQR();let remoteLimit=1,peerSide=1,feedback=0,modules=0,peerFrame='',lastQuality='',peerFeedback=-1,latestMissing=-1,lastGridRequest=0;
    const viewportLimit=()=>gridSide(canvas.parentElement?.clientWidth??0,modules||61,outgoing.frames.length);
    const tickHello=(t:number)=>turns?`${helloBase}|z3${noteCode}|${viewportLimit()}`:ticks(t);
    let width:gridSize=grid?4:1,lastReport=0,requested=-1,reportAt=performance.now();
@@ -105,20 +105,22 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
     if(sameNote)return;
     const holding=!!meta&&paired&&!sameNote&&proto<2&&incoming.count===0&&performance.now()-pairedAt<2000;
     const vcode=myVerify?`SQ4V|${id}|${peer}|${myVerify}`:'';
-    const ask=turns&&paired&&onReceiveTurn&&incomingText===undefined?`SQ5G|${id}|${peer}|${fit.fit(remoteLimit,performance.now())}|${feedback++}`:'';
+    const ask=turns&&paired&&onReceiveTurn&&incomingText===undefined?`SQ5G|${id}|${peer}|${fit.fit(remoteLimit,performance.now())}|${incoming.firstMissing()}|${feedback++}`:'';
     const control=vcode&&tick%2===0?vcode:!paired||holding||tick%11===0?(mixed?helloBase:tickHello(tick)):ack&&(peerAck||tick%3===0)?ack:ask||(!turns&&grid&&tick%5===0?`SQ2P|${id}|${peer}|${incoming.count}|${incoming.firstMissing()}|${incoming.mask()}`:'');
     tick++;
     const host=mosaic.current;
     const showSingle=(raw:string)=>{if(canvas.parentElement)canvas.parentElement.dataset.layout='single';if(host)host.hidden=true;draw(canvas,raw);};
     if(turns){
      if(control||onReceiveTurn){showSingle(control||tickHello(tick));return;}
-     const side=Math.min(viewportLimit(),peerSide);
-     if(side<2||!host){showSingle(outgoing.frames[pos++%outgoing.frames.length]);return;}
+     const side=performance.now()-lastGridRequest<4500?Math.min(viewportLimit(),peerSide):1;
+     const next=()=>outgoing.frames[pos++%outgoing.frames.length];
+     const repair=latestMissing>=0&&tick%2===0?outgoing.frames[latestMissing]:undefined;
+     if(side<2||!host){showSingle(repair??next());return;}
      if(canvas.parentElement)canvas.parentElement.dataset.layout='adaptive';
      host.hidden=false;host.style.gridTemplateColumns=`repeat(${side},minmax(0,1fr))`;host.style.gridTemplateRows=`repeat(${side},minmax(0,1fr))`;
      while(host.childElementCount<side*side)host.append(document.createElement('canvas'));
      while(host.childElementCount>side*side)host.lastElementChild?.remove();
-     for(const tile of host.children)draw(tile as HTMLCanvasElement,outgoing.frames[pos++%outgoing.frames.length]);
+     let first=true;for(const tile of host.children){draw(tile as HTMLCanvasElement,(first&&repair)||next());first=false;}
      return;
     }
     const count=control||outgoing.frames.length===1?1:width===4&&outgoing.frames.length>=4?4:width>=2?2:1;
@@ -157,8 +159,11 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
      }
      if(!paired)return;
      if(raw.startsWith(`SQ5G|${peer}|${id}|`)){
-      const fields=raw.split('|'),side=Number(fields[3]);
-      if(Number.isSafeInteger(side)&&side>=1)peerSide=Math.min(viewportLimit(),side);
+      const fields=raw.split('|'),side=Number(fields[3]),missing=Number(fields[4]),seq=Number(fields[5]);
+      if(Number.isSafeInteger(seq)&&seq>peerFeedback&&Number.isSafeInteger(side)&&side>=1){
+       peerFeedback=seq;lastGridRequest=performance.now();peerSide=Math.min(viewportLimit(),side);
+       latestMissing=Number.isInteger(missing)&&missing>=0&&missing<outgoing.frames.length?missing:-1;
+      }
       return;
      }
     }
@@ -242,7 +247,7 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
    streamRef.current=stream;
    if(torch)try{const track=stream.getVideoTracks()[0] as MediaStreamTrack&{applyConstraints:(c:object)=>Promise<void>};void track.applyConstraints({advanced:[{torch:true}]}).catch(()=>setStatus('Torch is unavailable on this device.'));}catch{/* optional */}
    show();clock=window.setInterval(show,grid?680:480);
-   timeout=window.setTimeout(()=>fail('Camera Sync timed out. Nothing merged. Try again, Sound or .txt.'),Math.min(20*60_000,Math.max(90_000,outgoing.frames.length*720+45_000)));
+   timeout=window.setTimeout(()=>fail('Camera Sync timed out. Nothing merged. Try again, Sound or .txt.'),Math.min(20*60_000,Math.max(turns?180_000:90_000,outgoing.frames.length*720+45_000)));
    setStatus('Looking for the other device’s QR…');
   }catch{fail('Could not open the camera. Check site camera permission, or use Sound or .txt.');}
  }
