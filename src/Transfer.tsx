@@ -12,7 +12,7 @@ import { pairedChunkBytes as chunkBytes } from './sound-protocol';
 const CameraSync=lazy(()=>import('./CameraSync'));
 
 export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:string;undoSync:()=>boolean;preview:(text:string)=>void;receiveComplete:(text:string)=>string;download:()=>void}) {
-  const [mode,setMode]=useState<'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'>('sound');
+  const [mode,setMode]=useState<'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'>('camera');
   function changeMode(next:'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'){setMode(next);}
   const [saved,setSaved]=useState(loadSoundCheckpoint);
   const [localStatus,setLocalStatus]=useState('');
@@ -77,9 +77,10 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     </details>
     <p className="meta">{bytes ? `${bytes.toLocaleString()} bytes · ${estimate} of sound per device before compression, plus pairing and retries. ` : ''}QR supports up to 600 bytes. For long notes, text transfer is faster.</p>
     </>:<>
+    <p className="meta">Camera sync is silent. Point the two cameras at each other's screens, or lay the phones face to face. New lines are added, duplicates skipped, nothing deleted. Sound and other modes are below.</p>
     {modesRow}
     <Suspense fallback={<p>Opening camera tools…</p>}>{mode==='wifi'?<LanSync note={note} complete={receiveComplete} undo={undoSync}/>:mode==='colour'?<ColourSync note={note} complete={receiveComplete} undo={undoSync}/>:<CameraSync key={mode} grid={mode==='grid'||mode==='turns'} turns={mode==='turns'} colour={mode==='cqr'} mixed={mode==='mixed'} note={note} complete={receiveComplete} undo={undoSync}/>}</Suspense>
-    <button className="secondary" onClick={()=>changeMode('sound')}>BACK TO SOUND SYNC</button>
+
     {textAndQr}
     {statusLine}
     </>}
