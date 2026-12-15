@@ -442,13 +442,6 @@ export default function App() {
     const now = new Date().toISOString();
     commit(data.lines.map(l=>l.id===line.id?{...l,text:next,touched:now,doneAt:/^\[[xX]\]\s/.test(next)?now:undefined}:l));
   };
-  const archive = () => {
-    const pins=data.lines.filter(l=>l.pinned);
-    const separator=data.lines.find(l=>l.archiveDivider && !l.pinned);
-    const rest=data.lines.filter(l=>!l.pinned && l.id!==separator?.id);
-    const completed=rest.filter(done);
-    if(completed.length) commit([...pins,...rest.filter(l=>!done(l)),separator ?? {...newLine('---'),archiveDivider:true},...completed]);
-  };
   const sourceAge = (id:string) => {
     const line=data.lines.find(l=>l.id===id);
     if(!line?.date && !line?.created) return 'Age unavailable';
@@ -608,7 +601,7 @@ export default function App() {
         {backupPending&&<form onSubmit={e=>{e.preventDefault();void restoreBackup();}}><label>Backup passphrase <input type="password" aria-label="Encrypted text passphrase" autoComplete="off" value={pass} onChange={e=>setPass(e.target.value)} required/></label><button disabled={locking}>DECRYPT FOR PREVIEW</button><button type="button" className="secondary" onClick={()=>{setBackupPending('');setPass('');setLockError('');}}>CANCEL</button>{lockError&&<p role="status">{lockError}</p>}</form>}
       {lockError&&!backupPending&&<p role="status">{lockError}</p>}</section>
       <p className="meta">Notes, undo history and deletion history are encrypted in this browser. New backups are encrypted and need their passphrase. Wi-Fi sync encrypts pairing details and sends notes over an encrypted direct connection. Display settings and files already exported as plain text are not passphrase-encrypted.</p>
-      <section aria-label="More tools"><div className="row wrap small"><button className="secondary" disabled={!data.lines.some(l=>done(l)&&!l.pinned)} onClick={archive}>ARCHIVE DONE</button></div>
+      <section aria-label="More tools"><div className="row wrap small"></div>
 <p className="meta">{data.lines.length} total · {doneThisWeek} done this week{data.updated ? ` · ${new Date(data.updated).toLocaleString()}` : ''}</p>
       <NoteTools text={textOf(data.lines)} preview={(text,before)=>{previewText(text,'edit',before);requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}}/>
       <BackupTools text={lockActive()?'':textOf(data.lines)} preview={text=>{previewText(text,'replace');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} reset={reset} canReset={!!(data.lines.length||setup)}/>{offlineLink && <p className="meta">Use your browser's install or add-to-home-screen menu. The installed icon opens in quick capture. Offline use needs the first online visit; AI needs its separate setup.</p>}<p className="meta">Version {release.version}</p></section>
