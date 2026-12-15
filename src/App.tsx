@@ -1,3 +1,4 @@
+import {personNotes,personQuestion} from './person-notes';
 import {closeLock,createLock,lockActive,openTextBackup,sealNote,unlockNote,enrollPasskey,unlockWithPasskey,passkeySlot} from './note-lock';
 import SyncBoundary from './SyncBoundary';
 import { clearSoundCheckpoint } from './sound-checkpoint';
@@ -64,6 +65,7 @@ export default function App() {
   const answerCache=useRef(new Map<string,AnswerResult>());
   const swipe=useRef<{x:number;y:number}|null>(null);
   const resetSignal=useRef<BroadcastChannel|null>(null);
+  const [personList,setPersonList]=useState<{who:string;lines:{id:string;text:string}[]}|null>(null);
   const [birthdayList,setBirthdayList]=useState<ReturnType<typeof birthdayEntries<{id:string;text:string}>>|null>(null);
   const [answer, setAnswer] = useState<AnswerResult | null>(null);
   const [, setSuggestions] = useState<string[]>([]);
@@ -88,7 +90,7 @@ export default function App() {
       current.current = next;
       setData(next.note);
       setFailure(next.error);
-      setBirthdayList(null);setAnswer(null);
+      setBirthdayList(null);setPersonList(null);setAnswer(null);
       setSuggestions([]);
       setEditing(null);
       version.current++;
@@ -175,7 +177,7 @@ export default function App() {
         setCountAnswer('');
         answerCache.current.clear();
         version.current++;
-        setBirthdayList(null);setAnswer(null);
+        setBirthdayList(null);setPersonList(null);setAnswer(null);
         setSuggestions([]);
       }
       return true;
@@ -315,8 +317,10 @@ export default function App() {
   const askableLines=data.lines.filter(line=>!line.archiveDivider && (!scope || !data.lines.some(l=>l.id===scope) || line.id===scope));
   const birthdayFromNote=(q:string)=>birthdayAnswer(q,askableLines.map(line=>({id:line.id,text:plainLine(line)})));
   async function ask(mode: 'setup' | 'ask' | 'suggest', q = question.trim()) {
-    setBirthdayList(null);
+    setBirthdayList(null);setPersonList(null);
     if(mode==='ask'){
+      const who=personQuestion(q);
+      if(who){setAnswer(null);setCountAnswer('');setFromAnswer('');setPersonList({who,lines:personNotes(who,data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})))});return;}
       if(isBirthdayList(q)){
         const entries=birthdayEntries(data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})));
         setCountAnswer('');setFromAnswer('');setAnswer(null);setBirthdayList(entries);return;
@@ -496,7 +500,7 @@ export default function App() {
       </section>
       <section className="box ask-box" aria-labelledby="ask">
         <h2 id="ask" tabIndex={-1}>ASK YOUR NOTE</h2>
-        <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question…" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question) && !isBirthdayList(question))}>ASK</button></form>
+        <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question…" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question) && !isBirthdayList(question) && !personQuestion(question))}>ASK</button></form>
         {scope && data.lines.some(line=>line.id===scope) && <div className="row wrap small"><span>Asking about one line.</span><button className="secondary" onClick={()=>setScope('')}>ASK WHOLE NOTE</button></div>}
 
         <div className="row wrap small">{(!setup || ai.kind==='error') && <button onClick={()=>void ask('setup')} disabled={busy}>{ai.kind==='error'?'RETRY SETUP':'SET UP OFFLINE AI'}</button>}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>
@@ -505,6 +509,10 @@ export default function App() {
         {busy && (ai.kind === 'loading' ? <><progress aria-label="AI setup progress" value={Math.min(ai.loaded,ai.total)} max={ai.total}/><p className="meta">Preparing AI · {megabytes(ai.loaded)} / {megabytes(ai.total)} MB</p></> : <p role="status">{ai.kind==='scanning'?`Checking ${ai.checked} of ${ai.total} lines…`:'Working on this device…'}</p>)}
         {ai.kind==='error' && !busy && <p className="notice app-error" role="status">{ai.message}</p>}
         {countAnswer&&<p className="answer" role="status">{countAnswer} <small>Counted from the note without AI.</small></p>}
+        {personList&&<div className="answer" aria-live="polite">
+          <p className="answer-label">{personList.lines.length} {personList.lines.length===1?'LINE':'LINES'} ABOUT {personList.who}</p>
+          {personList.lines.length===0?<p>No lines explicitly mention that name. Try the name or nickname as written in your note.</p>:personList.lines.map(source=><button key={source.id} id={`source-${source.id}`} className="source-line" onClick={()=>jump(source.id)} aria-label={`Jump to source: ${source.text}`}>{source.text}</button>)}
+        </div>}
         {birthdayList&&<div className="answer" aria-live="polite">
           <p className="answer-label">{birthdayList.length?`${birthdayList.length} ${birthdayList.length===1?'BIRTHDAY ENTRY':'BIRTHDAY ENTRIES'}`:'NO BIRTHDAY DATES FOUND'}</p>
           {birthdayList.length===0?<p>No lines in your note match a recorded birthday or birth date.</p>:birthdayList.map(({source,answer:recorded})=><button key={source.id} id={`source-${source.id}`} className="source-line" onClick={()=>jump(source.id)} aria-label={`Jump to source: ${source.text}`}>{source.text}{recorded.includes('day/month order is unclear')&&<small>Day/month order is unclear.</small>}</button>)}
