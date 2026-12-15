@@ -26,15 +26,23 @@ export function birthdayAnswer<S extends {text:string}>(question:string, lines:S
  const subject=[pattern(`^${person}\\s+birthday$`),pattern(`^birthday\\s+(?:of\\s+)?${person}$`),pattern(`^${person}\\s+born$`)].map(re=>query.match(re)?.[1]).find(Boolean);
  if(!subject)return null;
  const who=name(subject),targets=new Set([who,who.replace(/s$/,'')]);
+ const hits=birthdayEntries(lines).filter(hit=>targets.has(hit.owner));
+ const exact=hits.filter(hit=>hit.owner===who);return exact.length?exact:hits;
+}
+export function isBirthdayList(question:string){
+ const q=tidy(question).replace(/[?!.,]+$/,'');
+ return /^(?:(?:please )?(?:show(?: me)?|list|find|give me)\s+(?:all\s+(?:the\s+)?)?|(?:all\s+(?:the\s+)?)?)birthdays(?:\s+(?:in|from)\s+(?:(?:my|the)\s+)?notes?)?$/i.test(q);
+}
+export function birthdayEntries<S extends {text:string}>(lines:S[]){
  const rules=[pattern(`^${person}(?:\\s*[-:–—]\\s*|\\s+)birthday(?:\\s+is)?(?:\\s+on)?${sep}(.+)$`),pattern(`^birthday\\s+(?:of\\s+)?${person}${sep}((?:\\d|${mon}).*)$`),pattern(`^${person}\\s+(?:was\\s+)?born(?:\\s+on)?${sep}(.+)$`)];
  const hits:{source:S;answer:string;owner:string;key:string;year?:number}[]=[];
  for(const source of lines){
   const text=tidy(source.text).replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/,'').replace(/^\[[xX ]\]\s*/,'').replace(/^[-*•]\s+/,'');
   const match=rules.map(rule=>text.match(rule)).find(Boolean);if(!match)continue;
-  const owner=name(match[1]);if(!targets.has(owner))continue;
+  const owner=name(match[1]);
   const answer=match[2].match(date)?.[0],parsed=answer?canonicalBirthday(answer):null;
   if(answer&&parsed)hits.push({source,answer:parsed.ambiguous?`${answer} (as written; day/month order is unclear)`:answer,owner,key:parsed.key,year:parsed.year});
  }
- const exact=hits.filter(hit=>hit.owner===who);return exact.length?exact:hits;
+ return hits;
 }
 export const hasCalendarDate=(text:string)=>date.test(tidy(text));
