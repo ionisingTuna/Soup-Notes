@@ -583,7 +583,7 @@ export default function App() {
 
         <div className="row wrap small">{(!setup || ai.kind==='error') && <>{(['standard','strong'] as const).map(t=><button key={t} className={t==='strong'?'secondary':''} aria-pressed={aiTier===t} onClick={()=>{setAiTier(t);void ask('setup',undefined,t);}} disabled={busy}>{ai.kind==='error'?'RETRY SETUP':t==='standard'?`SET UP OFFLINE AI · ${megabytes(downloadBytes(tiers.standard.models))} MB`:`STRONGER · ${megabytes(downloadBytes(tiers.strong.models))} MB`}</button>)}</>}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>
         <div className="row wrap small"><button className="secondary" aria-pressed={learn!==null} onClick={()=>{setLearn(learn===null?nextPrompt():null);setLearnAnswer('');}}>ASK ME SOMETHING</button></div>
-        {learn!==null&&<form onSubmit={e=>{e.preventDefault();const answer=learnAnswer.trim();if(!answer)return;add(false,undefined,`${learnPrompts[learn][0]}: ${answer}`);setLearnAnswer('');setLearn(nextPrompt());requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[aria-label="Your answer"]')?.focus());}}>
+        {learn!==null&&<form onSubmit={e=>{e.preventDefault();const answer=learnAnswer.trim();if(!answer)return;add(false,undefined,learnPrompts[learn][2].replace('{a}',answer[0].toUpperCase()+answer.slice(1)));setLearnAnswer('');setLearn(nextPrompt());requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[aria-label="Your answer"]')?.focus());}}>
          <p><strong>{learnPrompts[learn][1]}</strong></p>
          <div className="row capture-row"><input aria-label="Your answer" value={learnAnswer} onChange={e=>setLearnAnswer(e.target.value)} autoComplete="off" maxLength={240}/><button type="submit" disabled={!learnAnswer.trim()}>SAVE ANSWER</button></div>
          <div className="row wrap small"><button type="button" className="secondary" onClick={()=>setLearn(nextPrompt())}>SKIP</button><button type="button" className="secondary" onClick={()=>{setLearn(null);setLearnAnswer('');}}>DONE</button></div>
@@ -643,7 +643,7 @@ export default function App() {
       <section aria-label="More tools">
       {offlineLink && <p className="meta">Use your browser's install or add-to-home-screen menu. The installed icon opens in quick capture. Offline use needs the first online visit; AI needs its separate setup.</p>}<p className="meta">Version {release.version}</p></section>
       </section>
-      <section className="box note-box" aria-labelledby="note"><h2 id="note" tabIndex={-1}>YOUR NOTE</h2>
+      <section className="box note-box" aria-label="Your note">
         <div className="row wrap"><input aria-label="Find in note" placeholder="Find a line" value={filter} onChange={e=>{setFilter(e.target.value);setFocusId('');}} autoComplete="off" spellCheck={false}/></div>
         <p className="meta" role="status">{visible.length} {visible.length===1?'line':'lines'} · {saveLabel}</p>
         {filterLabel && <div className="row wrap small active-filter"><span>{focusId||staleOnly?filterLabel:`Showing ${filterLabel}`}</span><button className="secondary" onClick={showAll}>SHOW ALL LINES</button></div>}
