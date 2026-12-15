@@ -81,7 +81,7 @@ export function Transfer({note,meta,preview,receiveComplete,undoSync,download}:{
     {modesRow}
     <Suspense fallback={<p>Opening camera tools…</p>}>{mode==='wifi'?<LanSync note={note} meta={meta} complete={receiveComplete} undo={undoSync}/>:mode==='colour'?<ColourSync note={note} complete={receiveComplete} undo={undoSync}/>:<CameraSync key={mode} grid={mode==='grid'||mode==='turns'||mode==='colourgrid'} simultaneous={mode==='colourgrid'} turns={mode==='turns'} colour={mode==='cqr'} mixed={mode==='mixed'} note={note} meta={meta} complete={receiveComplete} undo={undoSync}/>}</Suspense>
 
-    {textAndQr}
+    {mode!=='colourgrid'&&mode!=='wifi'&&textAndQr}
     {statusLine}
     </>}
   </section>;
