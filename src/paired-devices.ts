@@ -1,5 +1,5 @@
 export type PairedDevice={id:string;name:string;secret:string;role:'offer'|'answer'};
-export type PairSettings={name:string;devices:PairedDevice[];auto?:{id:string;minutes:number}};
+export type PairSettings={name:string;devices:PairedDevice[]};
 const database='soup-paired-devices-v1',aad=new TextEncoder().encode(database);
 const hex=(bytes:Uint8Array)=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 type Box={iv:Uint8Array<ArrayBuffer>;cipher:ArrayBuffer};
@@ -23,7 +23,8 @@ export async function readPairSettings():Promise<PairSettings>{
  const db=await open();try{
   const data=await get<Box>(db,'settings');if(!data)return {name:'',devices:[]};
   const k=await get<CryptoKey>(db,'key');if(!k)throw new Error('Device storage could not be opened');
-  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:data.iv,additionalData:aad},k,data.cipher)));
+  const {name,devices}=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:data.iv,additionalData:aad},k,data.cipher))) as PairSettings;
+  return {name,devices};
  }finally{db.close();}
 }
 export async function writePairSettings(settings:PairSettings){

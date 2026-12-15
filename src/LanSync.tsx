@@ -28,7 +28,7 @@ async function gather(pc:RTCPeerConnection){
 }
 
 export default function LanSync({note,meta,complete,undo}:{note:string;meta?:string;complete:(note:string)=>string;undo:()=>boolean}){
- const [settings,setSettings]=useState<PairSettings>({name:'',devices:[]}),[loaded,setLoaded]=useState(false),[name,setName]=useState(''),[named,setNamed]=useState(false),[selected,setSelected]=useState(''),[minutes,setMinutes]=useState(15),[ready,setReady]=useState(false),[addDevice,setAddDevice]=useState(false),[waiting,setWaiting]=useState(false);
+ const [settings,setSettings]=useState<PairSettings>({name:'',devices:[]}),[loaded,setLoaded]=useState(false),[name,setName]=useState(''),[named,setNamed]=useState(false),[selected,setSelected]=useState(''),[ready,setReady]=useState(false),[addDevice,setAddDevice]=useState(false),[waiting,setWaiting]=useState(false);
  const saved=useRef(settings),latest=useRef({note,meta,complete});latest.current={note,meta,complete};
  const changes=useRef<BroadcastChannel|null>(null);
  const connectedDevice=useRef<string|undefined>(undefined);
@@ -64,7 +64,7 @@ export default function LanSync({note,meta,complete,undo}:{note:string;meta?:str
  const [mode,setMode]=useState<'idle'|'offer'|'answer'|'linked'>('idle'),[input,setInput]=useState(''),[code,setCode]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false),[progress,setProgress]=useState({n:0,total:0});
  function clear(){stopCamera();setQR('');allow.current=null;connectedDevice.current=undefined;clearTimeout(timer.current);pairing.current?.abort();pairing.current=null;const pc=peer.current;peer.current=null;pc?.close();}
  useEffect(()=>clear,[]);
- useEffect(()=>{let active=true;void readPairSettings().then(value=>{if(!active)return;saved.current=value;setSettings(value);setName(value.name);setNamed(!!value.name);setSelected(value.devices.length===1?value.devices[0].id:'');setMinutes(value.auto?.minutes??15);setLoaded(true);}).catch(()=>{if(active)setStatus('Could not open saved devices. Reload to try again.');});return()=>{active=false;};},[]);
+ useEffect(()=>{let active=true;void readPairSettings().then(value=>{if(!active)return;saved.current=value;setSettings(value);setName(value.name);setNamed(!!value.name);setSelected(value.devices.length===1?value.devices[0].id:'');setLoaded(true);}).catch(()=>{if(active)setStatus('Could not open saved devices. Reload to try again.');});return()=>{active=false;};},[]);
  useEffect(()=>{
   const updates=new BroadcastChannel('soup-paired-devices');changes.current=updates;
   updates.onmessage=()=>void readPairSettings().then(value=>{
@@ -141,7 +141,7 @@ export default function LanSync({note,meta,complete,undo}:{note:string;meta?:str
   return {pc,controller};
  }
  async function pair(kind:'offer'|'answer',device?:PairedDevice,invited?:string,approved=false){
-  if(!saved.current.name)return;
+  if(!saved.current.name||peer.current)return;
   const room=kind==='offer'?newPairCode():normalizePairCode(invited??input);
   if(!room){setStatus('Enter the full pairing code from the first device.');return;}
   const {pc,controller}=create(),signal=controller.signal;connectedDevice.current=device?.id;
@@ -188,16 +188,9 @@ export default function LanSync({note,meta,complete,undo}:{note:string;meta?:str
    used.current.set(room,invite.expires);await pair('answer',device,room,approved);return true;
   }catch{if(!signal.aborted&&!silent)setStatus('Could not check for a connection.');}
  }
- useEffect(()=>{
-  const auto=settings.auto;if(!auto||mode!=='idle'||waiting)return;
-  const device=settings.devices.find(d=>d.id===auto.id);if(device?.role!=='answer')return;
-  const controller=new AbortController();
-  const timer=window.setInterval(()=>{if(!document.hidden&&navigator.onLine)void checkInvite(device,controller.signal,true);},auto.minutes*60_000);
-  return()=>{controller.abort();clearInterval(timer);};
- },[settings,mode,waiting]);
  const chosen=settings.devices.find(d=>d.id===selected);
  async function syncChosen(){
-  if(!chosen||peer.current||waiting)return;
+  if(!chosen||pairing.current||peer.current||waiting)return;
   // Stable roles for this pair avoid crossed connection attempts on simultaneous taps.
   if(chosen.role==='offer'){void pair('offer',chosen,undefined,true);return;}
   const ctl=new AbortController();pairing.current=ctl;setWaiting(true);setStatus(`Waiting for ${chosen.name}. Tap Sync there too.`);
@@ -210,11 +203,7 @@ export default function LanSync({note,meta,complete,undo}:{note:string;meta?:str
  }
 
  async function forget(device:PairedDevice){
-  try{await persist(current=>({...current,devices:current.devices.filter(d=>d.id!==device.id),auto:current.auto?.id===device.id?undefined:current.auto}));setSelected('');setStatus(`${device.name} removed on this device. Pair again with a new code to reconnect.`);}catch{setStatus('Could not remove the device.');}
- }
- async function automation(enabled:boolean){
-  if(!chosen)return;
-  try{await persist(current=>({...current,auto:enabled&&current.devices.some(d=>d.id===chosen.id)?{id:chosen.id,minutes:Math.round(Math.min(60,Math.max(1,minutes||15)))}:undefined}));}catch{setStatus('Could not save the reconnect setting.');}
+  try{await persist(current=>({...current,devices:current.devices.filter(d=>d.id!==device.id)}));setSelected('');setStatus(`${device.name} removed on this device. Pair again with a new code to reconnect.`);}catch{setStatus('Could not remove the device.');}
  }
  return <section className="camera-sync" aria-label="Local Wi-Fi Sync">
  <p>Same Wi-Fi or hotspot. Internet for pairing only. Notes travel directly.</p>
@@ -222,7 +211,7 @@ export default function LanSync({note,meta,complete,undo}:{note:string;meta?:str
  {named&&mode==='idle'&&<><p className="meta">THIS DEVICE: {settings.name} <button className="secondary" onClick={()=>setNamed(false)}>RENAME</button></p>
  {settings.devices.length>0&&<div className="paired-devices"><label>PAIRED DEVICES <select aria-label="Paired devices" value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Choose a device</option>{settings.devices.map(d=><option value={d.id} key={d.id}>{d.name}</option>)}</select></label>
  {chosen&&<><div className="row wrap small"><button onClick={()=>void syncChosen()} disabled={waiting}>SYNC</button>{waiting?<button className="secondary" onClick={()=>reset('Connection cancelled.')}>CANCEL</button>:<button className="secondary" onClick={()=>void forget(chosen)}>FORGET DEVICE</button>}</div>
- {chosen.role==='answer'&&<details><summary>Reconnect automatically</summary><p>Checks this device’s requests while this app is visible and online. Notes still require approval on both sides. A request expires after four minutes.</p><label>Minutes between checks <input type="number" min={1} max={60} value={minutes} onChange={e=>setMinutes(Number(e.target.value))}/></label><button className="secondary" onClick={()=>void automation(true)}>{settings.auto?.id===chosen.id?'SAVE INTERVAL':'TURN ON'}</button>{settings.auto&&<button className="secondary" onClick={()=>void automation(false)}>TURN OFF</button>}</details>}</>}
+ </>}
  </div>}
  {!addDevice&&<button className={settings.devices.length?'secondary':''} onClick={()=>setAddDevice(true)}>{settings.devices.length?'PAIR ANOTHER DEVICE':'SYNC'}</button>}
  {addDevice&&<div className="pair-actions"><button onClick={()=>void pair('offer')} disabled={typeof RTCPeerConnection==='undefined'}>CREATE PAIRING CODE</button><button className="secondary" onClick={()=>{setMode('answer');setStatus('Enter the code shown on the first device.');}}>ENTER PAIRING CODE</button></div>}</>}

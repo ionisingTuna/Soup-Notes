@@ -187,11 +187,13 @@ export default function App() {
   }
 
   function add(allowDuplicate = false, kind:'note'|'todo'='note') {
-    const captured = entry.replace(/[\u2028\u2029]/g,' ').trim();
+    const captured = (entryRef.current?.value??entry).replace(/[\u2028\u2029]/g,' ').trim();
     if (!captured) return;
     const text=kind==='todo' && !/^\[[xX ]\]\s/.test(captured)?`[ ] ${captured}`:captured;
-    if (!allowDuplicate && data.lines.some(line => line.text === text)) { setDuplicate(kind); return; }
-    if (commit([...data.lines, newLine(text)])) {
+    const lines=current.current.note.lines;
+    if (!allowDuplicate && lines.some(line => line.text === text)) { setDuplicate(kind); return; }
+    if (commit([...lines, newLine(text)])) {
+      if(entryRef.current)entryRef.current.value='';
       setEntry(''); setDuplicate(null); setNotice(''); entryRef.current?.focus();
     }
   }
@@ -450,7 +452,7 @@ export default function App() {
         <ol className="lines">
           {rows.map(line => <li tabIndex={-1} id={`line-${line.id}`} key={line.id} onTouchStart={e=>{const t=e.touches[0];swipe.current=t?{x:t.clientX,y:t.clientY}:null;}} onTouchEnd={e=>{const start=swipe.current,t=e.changedTouches[0];swipe.current=null;if(!start||!t||multiple||editing)return;const dx=t.clientX-start.x,dy=t.clientY-start.y;if(Math.abs(dx)<75||Math.abs(dy)>35)return;if(dx>0&&/^\[[xX ]\]\s/.test(line.text))toggleDone(line);else if(dx<0)setRowMenu(line.id);}} className={`${line.pinned?'pinned':''} ${done(line)?'done':''} ${staleOnly?'stale':''} ${fromAnswer===line.id?'cited':''} ${editing?.id===line.id?'editing':''}`}>
             {multiple && <label className="select-line"><input type="checkbox" aria-label={`Select line: ${line.text}`} checked={selected.includes(line.id)} onChange={e=>setSelected(e.target.checked?[...selected,line.id]:selected.filter(id=>id!==line.id))}/> SELECT</label>}
-            {editing?.id === line.id ? <form className="edit" onSubmit={e=>{e.preventDefault();const text=editing.text.trim();if(text && commit(data.lines.map(l=>l.id===line.id?{...l,text,archiveDivider:text==='---' && l.archiveDivider,date:editing.date || undefined,touched:new Date().toISOString(),doneAt:/^\[[xX]\]\s/.test(text) ? l.doneAt ?? new Date().toISOString() : undefined}:l))) setEditing(null);}}>
+            {editing?.id === line.id ? <form className="edit" onSubmit={e=>{e.preventDefault();const text=editing.text.trim();if(text===line.text&&(editing.date||undefined)===line.date){setEditing(null);return;}if(text && commit(data.lines.map(l=>l.id===line.id?{...l,text,archiveDivider:text==='---' && l.archiveDivider,date:editing.date || undefined,touched:new Date().toISOString(),doneAt:/^\[[xX]\]\s/.test(text) ? l.doneAt ?? new Date().toISOString() : undefined}:l))) setEditing(null);}}>
               <input aria-label="Edit line" value={editing.text} ref={field=>{if(field && document.activeElement?.closest('.edit')===null)field.focus();}} onChange={e=>setEditing({...editing,text:e.target.value.replace(/[\u2028\u2029]/g,' ')})} autoComplete="off" spellCheck={false} required />
               <div className="row wrap small"><label>DATE <input aria-label="Line date" type="date" value={editing.date ?? ''} onChange={e=>setEditing({...editing,date:e.target.value})}/></label><button aria-label="Save">DONE</button><button type="button" className="secondary" onClick={()=>setEditing(null)}>CANCEL</button></div>
             </form> : <>
