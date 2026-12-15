@@ -1,4 +1,4 @@
-export const learnPrompts:[string,string,string][]=[
+export const learnPrompts:[string,string,string,string?][]=[
  ['Favourite film','What is your favourite film?','My favourite film is {a}.'],
  ['Favourite book','What is your favourite book?','My favourite book is {a}.'],
  ['Favourite food','What is your favourite food?','My favourite food is {a}.'],
@@ -12,10 +12,10 @@ export const learnPrompts:[string,string,string][]=[
  ['Lives in','Where do you live now?','I live in {a}.'],
  ['Job','What do you do for work?','I work as {a}.'],
  ['Hobby','What is a hobby you have?','My hobby is {a}.'],
- ['Pet','Do you have a pet? What is it called?','My pet is called {a}.'],
- ['Siblings','Do you have brothers or sisters?','About my siblings: {a}.'],
+ ['Pet','Do you have a pet? What is it called?','My pet is called {a}.','I have no pet.'],
+ ['Siblings','Do you have brothers or sisters?','About my siblings: {a}.','I have no brothers or sisters.'],
  ['Best friend','Who is your best friend?','My best friend is {a}.'],
- ['Partner','Do you have a partner? What is their name?','My partner is {a}.'],
+ ['Partner','Do you have a partner? What is their name?','My partner is {a}.','I have no partner.'],
  ['Sport','What sport do you play or follow?','I play or follow {a}.'],
  ['Favourite city','What is your favourite city?','My favourite city is {a}.'],
  ['Last holiday','Where did you last go on holiday?','I last went on holiday to {a}.'],
@@ -27,6 +27,6 @@ export const learnPrompts:[string,string,string][]=[
  ['Dessert','What is your favourite dessert?','My favourite dessert is {a}.'],
  ['Drink','What is your favourite drink?','My favourite drink is {a}.'],
  ['Music','What music do you listen to?','I listen to {a}.'],
- ['Allergies','Do you have any allergies?','I am allergic to {a}.'],
+ ['Allergies','Do you have any allergies?','I am allergic to {a}.','I have no allergies.'],
  ['Birthday','When is your birthday?','My birthday is {a}.'],
 ];

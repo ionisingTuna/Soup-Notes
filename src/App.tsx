@@ -517,6 +517,7 @@ export default function App() {
   function backToNotes(focus=false){requestAnimationFrame(()=>{const el=focus?entryRef.current:document.querySelector<HTMLElement>('#note');el?.focus({preventScroll:true});el?.scrollIntoView({block:'nearest'});});}
   function backToAnswer(id:string){setMobileTab('ask');requestAnimationFrame(()=>{const source=document.getElementById(`source-${id}`);source?.focus({preventScroll:true});source?.scrollIntoView({block:'center'});});setFromAnswer('');}
   const formatBytes=(n:number)=>n<1000?`${n} B`:n<1_000_000?`${(n/1000).toFixed(1)} KB`:`${(n/1_000_000).toFixed(1)} MB`;
+  useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),5000);return()=>clearTimeout(t);},[notice]);
   const saveLabel = failure ? 'SAVE UNAVAILABLE' : 'ENCRYPTED ON THIS DEVICE';
   const renderLines=(rows:Line[])=>(
         <ol className="lines">
@@ -584,12 +585,12 @@ export default function App() {
 
         <div className="row wrap small">{(['standard','strong'] as const).map(t=><button key={t} className="secondary" aria-pressed={aiTier===t} onClick={()=>{setAiTier(t);if(!(setup&&setting('soup-ai-installed-tier')===t))void ask('setup',undefined,t);}} disabled={busy||(setup&&setting('soup-ai-installed-tier')===t)}>{t==='standard'?`STANDARD · ${megabytes(downloadBytes(tiers.standard.models))} MB`:`STRONGER · ${megabytes(downloadBytes(tiers.strong.models))} MB`}{setup&&setting('soup-ai-installed-tier')===t?' ✓':''}</button>)}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>
         <div className="row wrap small"><button className="secondary" aria-pressed={learn!==null} onClick={()=>{setLearn(learn===null?nextPrompt():null);setLearnAnswer('');}}>ASK ME SOMETHING</button></div>
-        {learn!==null&&<form onSubmit={e=>{e.preventDefault();const answer=learnAnswer.trim();if(!answer)return;add(false,undefined,learnPrompts[learn][2].replace('{a}',answer[0].toUpperCase()+answer.slice(1)));setLearnAnswer('');setLearn(nextPrompt());requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[aria-label="Your answer"]')?.focus());}}>
+        {learn!==null&&<form onSubmit={e=>{e.preventDefault();const answer=learnAnswer.trim();if(!answer)return;add(false,undefined,/^(?:no|nope|nah|none|nothing)$/i.test(answer)&&learnPrompts[learn][3]?learnPrompts[learn][3]:learnPrompts[learn][2].replace('{a}',answer[0].toUpperCase()+answer.slice(1)));setLearnAnswer('');setLearn(nextPrompt());requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[aria-label="Your answer"]')?.focus());}}>
          <p><strong>{learnPrompts[learn][1]}</strong></p>
          <div className="row capture-row"><input aria-label="Your answer" value={learnAnswer} onChange={e=>setLearnAnswer(e.target.value)} autoComplete="off" maxLength={240}/><button type="submit" disabled={!learnAnswer.trim()}>SAVE ANSWER</button></div>
          <div className="row wrap small"><button type="button" className="secondary" onClick={()=>setLearn(nextPrompt())}>SKIP</button><button type="button" className="secondary" onClick={()=>{setLearn(null);setLearnAnswer('');}}>DONE</button></div>
         </form>}
-        {!setup && !busy && <p className="meta">One-time download kept on this device. Stronger answers more accurately but needs about {megabytes(downloadBytes(tiers.strong.models))} MB and a recent phone.</p>}
+        {!setup && !busy && <p className="meta">One-time download kept on this device. Standard is recommended; Stronger has a bigger retriever but is slower per question.</p>}
         {setup && !busy && ai.kind !== 'error' && <p className="meta">ON-DEVICE AI SET UP · {tiers[aiTier].label} · Works offline while this browser keeps its files.</p>}
         {busy && (ai.kind === 'loading' ? <><progress aria-label="AI setup progress" value={Math.min(ai.loaded,ai.total)} max={ai.total}/><p className="meta">Preparing AI · {megabytes(ai.loaded)} / {megabytes(ai.total)} MB</p></> : <p role="status">{ai.kind==='scanning'?`Checking ${ai.checked} of ${ai.total} lines…`:'Working on this device…'}</p>)}
         {ai.kind==='error' && !busy && <p className="notice app-error" role="status">{ai.message}</p>}
