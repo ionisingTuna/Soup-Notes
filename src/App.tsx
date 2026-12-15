@@ -357,7 +357,10 @@ export default function App() {
     setBirthdayList(null);setPersonList(null);
     if(mode==='ask'){
       const who=personQuestion(q);
-      if(who){setAnswer(null);setCountAnswer('');setFromAnswer('');setPersonList({who,lines:personNotes(who,data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})))});return;}
+      if(who){setAnswer(null);setCountAnswer('');setFromAnswer('');
+        const sources=data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)}));
+        const category=categoryLines(who,data.lines.filter(line=>!line.archiveDivider));
+        setPersonList({who,lines:category?category.map(line=>({id:line.id,text:plainLine(line)})):personNotes(who,sources)});return;}
       if(isBirthdayList(q)){
         const entries=birthdayEntries(data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})));
         setCountAnswer('');setFromAnswer('');setAnswer(null);setBirthdayList(entries);return;
