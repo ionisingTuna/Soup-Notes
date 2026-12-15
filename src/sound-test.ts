@@ -10,7 +10,7 @@ export async function testBands(onUpdate:(text:string)=>void):Promise<string>{
   const analyser=context.createAnalyser();analyser.fftSize=8192;analyser.smoothingTimeConstant=0;source.connect(analyser);
   const data=new Float32Array(analyser.frequencyBinCount);
   const level=(f:number)=>{analyser.getFloatFrequencyData(data);const bin=Math.round(f/rate*analyser.fftSize);return Math.max(data[bin-1]??-160,data[bin],data[bin+1]??-160);};
-  const bands=[19000,18000,16500,15000,8000,2500,950];
+  const bands=[22000,20500,19000,18000,16500,15000,8000,2500,950];
   const lines:string[]=[];
   for(const f of bands){
    await new Promise(r=>setTimeout(r,120));
