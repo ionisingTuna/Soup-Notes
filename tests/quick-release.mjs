@@ -6,7 +6,7 @@ try{
  const page=await browser.newPage({viewport:{width:390,height:844}});
  const button=name=>page.getByRole('button',{name,exact:true});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(url);await page.getByRole('textbox',{name:'New line'}).fill('Lou birthday 23 December');await button('ADD').click();
+ await page.goto(url);for(const n of ['Note passphrase','Repeat note passphrase'])await page.getByRole('textbox',{name:n,exact:true}).fill('quick release synthetic phrase');await button('ENCRYPT NOTE').click();await page.getByRole('textbox',{name:'New line'}).fill('Lou birthday 23 December');await button('ADD').click();
  await page.getByRole('textbox',{name:'Question'}).fill('When is Lou birthday?');await button('ASK').click();await page.getByRole('button',{name:'Jump to source: Lou birthday 23 December'}).waitFor({timeout:8000});
  await page.getByRole('heading',{name:'WI-FI SYNC',exact:true}).waitFor();
  for(const name of ['ASK MODE','ADD MODE','SYNC','COLOUR GRID','TAKE TURNS','SOUND'])assert.equal(await button(name).count(),0);

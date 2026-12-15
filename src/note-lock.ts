@@ -37,6 +37,19 @@ export function sealNote(text:string,domain='SOUPDOC1'){
  const nonce=crypto.getRandomValues(new Uint8Array(24));
  return [domain,b64(active.salt),b64(nonce),b64(xchacha20poly1305(active.key,nonce,enc.encode(domain)).encrypt(enc.encode(text)))].join(':');
 }
+export async function rotatePassphrase(raw:string,currentPass:string,nextPass:string,store:(next:string)=>void){
+ if(!nextPass)throw new Error('Enter a non-empty passphrase.');
+ const box=unpack(raw,'SOUPDOC1'),old=await derive(currentPass,box.salt);
+ let text:string;
+ try{text=decrypt(box,old,'SOUPDOC1');}catch{throw new Error('Current passphrase did not match.');}finally{old.fill(0);}
+ const salt=crypto.getRandomValues(new Uint8Array(16)),key=await derive(nextPass,salt),nonce=crypto.getRandomValues(new Uint8Array(24));
+ try{
+  const domain='SOUPDOC1',next=[domain,b64(salt),b64(nonce),b64(xchacha20poly1305(key,nonce,enc.encode(domain)).encrypt(enc.encode(text)))].join(':');
+  if(decrypt(unpack(next,domain),key,domain)!==text)throw new Error('Verification failed');
+  store(next);
+ }catch(e){key.fill(0);throw e;}
+ closeLock();active={salt,key};
+}
 export async function openTextBackup(raw:string,pass:string){
  const domain=raw.startsWith('SOUPDOC1:')?'SOUPDOC1':'SOUPTXT1';
  const box=unpack(raw.trim(),domain),key=await derive(pass,box.salt);

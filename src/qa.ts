@@ -3,7 +3,7 @@ import { files, models, modelUrl, type Model } from './model-assets.mjs';
 import { AiError, storageFailure } from './ai-errors';
 export type AiStatus = { kind:'idle' } | {kind:'loading';loaded:number;total:number} | {kind:'scanning';checked:number;total:number} | {kind:'ready'} | {kind:'error';message:string};
 export type Source = { id:string; text:string };
-export type AnswerResult = { kind:'ok'; answer:string; sources:Source[] } | {kind:'conflict'; sources:Source[]} | {kind:'low'} | {kind:'empty'};
+export type AnswerResult = { kind:'ok'; answer:string; sources:Source[] } | {kind:'conflict'; sources:Source[]} | {kind:'related'; sources:Source[]} | {kind:'low'; sources?:Source[]} | {kind:'empty'};
 export type AiRequest = {mode:'setup'|'ask'|'suggest'; question:string; lines:Source[]};
 export type AiResult = AnswerResult | {kind:'suggestions';questions:string[]} | null;
 
@@ -152,7 +152,11 @@ async function questionAnswer(question:string, lines:Source[], progress?:(status
   }
   hits.sort((a,b)=>b.score-a.score);
   const best=hits[0];
-  if(!best) return {kind:'low'};
+  const evidence=new Set(hits.map(hit=>hit.source.id));
+  const related=candidates.filter(({source,sim})=>evidence.has(source.id)||sim>=0.50).map(({source})=>source);
+  const sources=(...first:Source[])=>[...new Map([...first,...related].map(source=>[source.id,source])).values()];
+  if(!best) return {kind:'low',sources:related};
+  if(related.length>1&&/^\s*(?:how (?:should|can|do) (?:i|we)|what (?:should|can) (?:i|we) do)\b/i.test(question))return {kind:'related',sources:related};
   const structured = /^\s*(?:\[[\d-]+\]\s*)?([^:]{2,75}):\s*(.+)$/u;
   const firstFact = best.source.text.match(structured);
   const conflict = hits.slice(1).find(hit=>normalized(hit.answer)!==normalized(best.answer) && frame(best.source.text,best.answer)===frame(hit.source.text,hit.answer));
@@ -162,8 +166,8 @@ async function questionAnswer(question:string, lines:Source[], progress?:(status
     const m=other.text.match(structured);
     return other.id!==best.source.id && m && normalized(m[1])===normalized(firstFact[1]) && normalized(m[2])!==normalized(firstFact[2]);
   });
-  if (conflict || labeled) return {kind:'conflict',sources:[best.source,conflict ? conflict.source : labeled as Source]};
-  return {kind:'ok',answer:best.answer,sources:[best.source]};
+  if (conflict || labeled) return {kind:'conflict',sources:sources(best.source,conflict ? conflict.source : labeled as Source)};
+  return {kind:'ok',answer:best.answer,sources:sources(best.source)};
 }
 
 async function suggest(lines:Source[]):Promise<AiResult> {

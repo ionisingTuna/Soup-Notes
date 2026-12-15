@@ -46,9 +46,9 @@ export function Transfer({note,meta,preview,receiveComplete,undoSync,download}:{
   }
   const modesRow=<div className="row wrap">{(['wifi'] as const).map(option=><button key={option} className="secondary" aria-pressed={mode===option} onClick={()=>changeMode(option)}>WI-FI SYNC</button>)}</div>;
   const statusLine=status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undoSync()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>;
-  const textAndQr=<details><summary>Text and QR</summary><div className="row wrap small"><button className="secondary" disabled={!note} onClick={()=>void share()}>SHARE .TXT</button><button className="secondary" disabled={!note || bytes>600} onClick={()=>{if(qr?.note===note){setQr(null);return;}void QRCode.toDataURL(note,{errorCorrectionLevel:'M',width:300,margin:4}).then(url=>setQr({note,url})).catch(()=>setStatus('Could not make a QR code. Use Share .txt instead.'));}}>{qr?.note===note?'HIDE QR':'SHOW QR'}</button></div>
+  const textAndQr=<section aria-label="Text and QR"><div className="row wrap small"><button className="secondary" disabled={!note} onClick={()=>void share()}>SHARE .TXT</button><button className="secondary" disabled={!note || bytes>600} onClick={()=>{if(qr?.note===note){setQr(null);return;}void QRCode.toDataURL(note,{errorCorrectionLevel:'M',width:300,margin:4}).then(url=>setQr({note,url})).catch(()=>setStatus('Could not make a QR code. Use Share .txt instead.'));}}>{qr?.note===note?'HIDE QR':'SHOW QR'}</button></div>
     {qr?.note===note && <figure><img src={qr.url} width="300" height="300" alt="QR code containing the note as plain text"/><figcaption>Scan with a reader that supports plain-text QR, then paste the text on the other device. Anyone who scans it can read the note.</figcaption></figure>}
-    <label>PASTE FROM ANOTHER DEVICE<textarea aria-label="Paste transferred note" value={paste} onChange={e=>setPaste(e.target.value)} maxLength={120000} spellCheck={false} autoComplete="off"/></label><button className="secondary" disabled={!paste.trim()} onClick={()=>preview(paste)}>PREVIEW PASTED NOTE</button></details>;
+    <label>PASTE FROM ANOTHER DEVICE<textarea aria-label="Paste transferred note" value={paste} onChange={e=>setPaste(e.target.value)} maxLength={120000} spellCheck={false} autoComplete="off"/></label><button className="secondary" disabled={!paste.trim()} onClick={()=>preview(paste)}>PREVIEW PASTED NOTE</button></section>;
   return <section className="transfer no-print" aria-labelledby="transfer"><h2 id="transfer">{mode==='wifi'?'WI-FI SYNC':'SYNC'}</h2>
     {mode==='sound'?<>
     <p className="meta">Press Sync on both devices and keep them close. New lines are added, duplicates skipped, nothing deleted. The app picks the tones itself. Sync keeps running while you use Notes or Ask; it pauses if you switch apps or lock the screen. Background Sync uses only the highest tones (17–19 kHz). Some people and some pets can still hear these; they are the quietest the app has.</p>
@@ -63,18 +63,18 @@ export function Transfer({note,meta,preview,receiveComplete,undoSync,download}:{
     {(['send','receive'] as const).map(dir=>{const pr=progress[dir];return pr&&<div key={dir} role="group" aria-label={`Sound ${dir} progress`}><progress aria-label={`Sound ${dir} progress`} value={pr.count} max={pr.total}/><p className="meta">{dir==='send'?'SENT':'RECEIVED'} {pr.count} / {pr.total} CHUNKS</p></div>;})}
     {statusLine}
     {offerAudible&&!active&&<div><p>Sound did not get through on this pair. Try another way:</p><div className="row wrap"><button onClick={()=>both(2)}>RETRY AUDIBLE</button><button className="secondary" onClick={()=>changeMode('camera')}>USE CAMERA</button><button className="secondary" onClick={()=>changeMode('wifi')}>USE WI-FI</button></div></div>}
-    <details><summary>More ways to sync</summary>
+    <div>
     {modesRow}
-    <details><summary>Sound options</summary>
+    <div>
       <p className="meta">Interrupted sync keeps verified chunks on this device for 30 minutes. Reopen and tap Resume Sync. If the other device stopped too, tap Resume there as well. Incomplete transfers never change your note.</p>
       <p>Note data starts with high tones (17–19 kHz) and steps down to mid (14–17 kHz), then audible, on its own until the other device hears it. The high and mid bands are quiet, not silent: many people can faintly hear them. The band that worked is remembered. Tones start soft and get louder only if a retry is needed. Sound is unencrypted.</p>
       <button className="secondary" disabled={active} onClick={()=>void testPing(true).then(()=>setStatus('Played a one-second high tone. Use Sync to test decoding on both devices.')).catch(()=>setStatus('Could not play the test tone.'))}>PLAY TEST PING</button>
       <button className="secondary" disabled={active} onClick={()=>{setDiag('');void testBands(setDiag).then(setDiag).catch(()=>setDiag('Connection test needs microphone permission. Nothing was measured.'));}}>TEST CONNECTION</button>
       {diag&&<><pre className="meta" style={{whiteSpace:'pre-wrap'}}>{diag}</pre>{diag.includes('kHz:')&&<button className="secondary" onClick={()=>void navigator.clipboard?.writeText(diag).then(()=>setStatus('Test report copied. Paste it anywhere.')).catch(()=>setStatus('Could not copy. Select the report text and copy it by hand.'))}>COPY REPORT</button>}</>}
       <p className="meta">Test Connection plays short tones in each sync band and checks what this device hears. Run it on both devices and compare.</p>
-    </details>
+    </div>
     {textAndQr}
-    </details>
+    </div>
     <p className="meta">{bytes ? `${bytes.toLocaleString()} bytes · ${estimate} of sound per device before compression, plus pairing and retries. ` : ''}QR supports up to 600 bytes. For long notes, text transfer is faster.</p>
     </>:<>
     {mode!=='wifi'&&modesRow}
