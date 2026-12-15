@@ -575,7 +575,7 @@ export default function App() {
         {answer && <div className={`answer ${answer.kind==='low'?'no-evidence':''}`} aria-live="polite">
           {answer.kind==='ok' && <><p className="answer-label">FROM YOUR NOTE</p><p className="answer-text">{answer.answer}</p></>}
           {answer.kind==='conflict' && <p className="answer-text">These lines may disagree. Check both before relying on either.</p>}
-          {answer.kind==='low' && <><p className="answer-label">NOT FOUND IN THE NOTE</p><p>I couldn't find enough evidence in your note to answer.</p></>}
+          {answer.kind==='low' && (answer.sources?.length ? <><p className="answer-label">NO DIRECT ANSWER FOUND</p><p>The related lines below might have it.</p></> : <><p className="answer-label">NOT IN YOUR NOTE YET</p><p>Nothing in your note answers this. Add a line about it, then ask again.</p></>)}
           {answer.kind==='empty' && <p>Add a line first.</p>}
           {('sources' in answer) && !!answer.sources?.length && <p className="answer-label">{answer.sources.length===1?'RELATED LINE':`${answer.sources.length} RELATED LINES`}</p>}
           {('sources' in answer) && answer.sources?.map(s=><button key={s.id} id={`source-${s.id}`} className="source-line" onClick={()=>jump(s.id)} aria-label={`Jump to source: ${s.text}`}>{s.text}<small>{sourceAge(s.id)}</small></button>)}
