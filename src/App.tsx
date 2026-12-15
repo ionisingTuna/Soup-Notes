@@ -203,9 +203,11 @@ export default function App() {
     const text=kind==='todo' && !/^\[[xX ]\]\s/.test(captured)?`[ ] ${captured}`:captured;
     const lines=current.current.note.lines;
     if (!allowDuplicate && lines.some(line => line.text === text)) { setDuplicate(kind); return; }
-    if (commit([...lines, newLine(text)])) {
+    const addedLine=newLine(text);
+    if (commit([...lines, addedLine])) {
       if(entryRef.current)entryRef.current.value='';
       setEntry(''); setDuplicate(null); setNotice(''); entryRef.current?.focus();
+      requestAnimationFrame(()=>{const el=document.getElementById(`line-${addedLine.id}`);if(!el)return;const r=el.getBoundingClientRect();if(r.top<0||r.bottom>window.innerHeight)el.scrollIntoView({block:'center'});});
     }
   }
 
