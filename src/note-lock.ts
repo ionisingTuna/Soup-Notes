@@ -71,8 +71,11 @@ async function getPasskey(id:Uint8Array<ArrayBuffer>,input:Uint8Array<ArrayBuffe
 }
 export async function enrollPasskey(raw:string){
  if(!active||typeof PublicKeyCredential==='undefined')throw new Error('Passkey encryption is unavailable here.');
+ const rawCaps=await (PublicKeyCredential as unknown as {getClientCapabilities?:()=>Promise<Map<string,boolean>|Record<string,boolean>>}).getClientCapabilities?.().catch(()=>undefined);
+ const prf=rawCaps&&(typeof (rawCaps as Map<string,boolean>).get==='function'?(rawCaps as Map<string,boolean>).get('extension:prf'):(rawCaps as Record<string,boolean>)['extension:prf']);
+ if(prf===false)throw new Error('Passkeys on this device do not support encryption yet.');
  const current=active,input=crypto.getRandomValues(new Uint8Array(32));
- const credential=await navigator.credentials.create({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),rp:{name:'Soup Notes'},user:{id:crypto.getRandomValues(new Uint8Array(32)),name:'soup-notes',displayName:'Soup Notes'},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],attestation:'none',authenticatorSelection:{residentKey:'preferred',userVerification:'required'},extensions:{prf:{}},timeout:60000}}) as PublicKeyCredential|null;
+ const credential=await navigator.credentials.create({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),rp:{name:'Soup Notes'},user:{id:crypto.getRandomValues(new Uint8Array(32)),name:'soup-notes',displayName:'Soup Notes'},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],attestation:'none',authenticatorSelection:{authenticatorAttachment:'platform',residentKey:'preferred',userVerification:'required'},extensions:{prf:{}},timeout:60000}}) as PublicKeyCredential|null;
  if(!credential)throw new Error('Passkey unavailable');
  const id=new Uint8Array(credential.rawId),wrapping=await getPasskey(id,input);
  try{
