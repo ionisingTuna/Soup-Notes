@@ -22,7 +22,8 @@ import { dueDate,isDueSoon,lineCount } from './note-rules';
 import { matches } from './search';
 import { Transfer } from './Transfer';
 import { runAi, cancelAi } from './ai-client';
-import { EXPECTED_DOWNLOAD_BYTES, type AiStatus, type AnswerResult } from './qa';
+import { downloadBytes, type AiStatus, type AnswerResult } from './qa';
+import { tiers } from './model-assets.mjs';
 import { changeTick, key, maxChars, maxLines, newLine, parseText, plainLine, rank, readNote, textOf, type Line } from './storage';
 
 function setting(name: string) { try { return localStorage.getItem(name); } catch { return null; } }
@@ -60,6 +61,7 @@ export default function App() {
   const [tasksOnly, setTasksOnly] = useState(false);
   const [editing, setEditing] = useState<{ id: string; text: string; date?: string } | null>(null);
   const [size] = useState(() => setting('soup-text-size') ?? 'normal');
+  const [aiTier, setAiTier] = useState<'standard'|'strong'>(() => setting('soup-ai-installed-tier') === 'strong' ? 'strong' : 'standard');
   const [setup, setSetup] = useState(() => setting('soup-ai-ready-v4') === 'yes');
   const [newVersion,setNewVersion]=useState('');
   const [shell, setShell] = useState(() => !!navigator.serviceWorker?.controller);
@@ -350,7 +352,8 @@ export default function App() {
   }
   const askableLines=data.lines.filter(line=>!line.archiveDivider && (!scope || !data.lines.some(l=>l.id===scope) || line.id===scope));
   const birthdayFromNote=(q:string)=>birthdayAnswer(q,askableLines.map(line=>({id:line.id,text:plainLine(line)})));
-  async function ask(mode: 'setup' | 'ask' | 'suggest', q = question.trim()) {
+  async function ask(mode: 'setup' | 'ask' | 'suggest', q = question.trim(), tierOverride?: 'standard'|'strong') {
+    const tier = tierOverride ?? aiTier;
     setBirthdayList(null);setPersonList(null);
     if(mode==='ask'){
       const who=personQuestion(q);
@@ -410,12 +413,12 @@ export default function App() {
     const lines = mode==='setup' ? [] : data.lines.filter(line=>!line.archiveDivider && (mode!=='ask'||!scope||!data.lines.some(l=>l.id===scope)||line.id===scope));
     const cacheKey=JSON.stringify([scope,q]);
     setBusy(true); setAnswer(null); setFromAnswer(''); setNotice('');
-    if (mode === 'setup') {setAi({ kind:'loading', loaded:0, total:EXPECTED_DOWNLOAD_BYTES }); void navigator.storage?.persist?.().catch(()=>{});}
+    if (mode === 'setup') {setAi({ kind:'loading', loaded:0, total:downloadBytes(tiers[aiTier].models) }); void navigator.storage?.persist?.().catch(()=>{});}
     try {
-      const result = mode==='ask' && answerCache.current.has(cacheKey) ? answerCache.current.get(cacheKey)! : await runAi(status => { if (job.current === id) setAi(status); }, {mode, question: q, lines: lines.map(line => ({id:line.id,text:plainLine(line)}))});
+      const result = mode==='ask' && answerCache.current.has(cacheKey) ? answerCache.current.get(cacheKey)! : await runAi(status => { if (job.current === id) setAi(status); }, {mode, question: q, lines: lines.map(line => ({id:line.id,text:plainLine(line)})), tier});
       if (job.current !== id) return;
       setAi({kind:'ready'});
-      if (mode === 'setup') { setSetup(true); setSetting('soup-ai-ready-v4','yes'); }
+      if (mode === 'setup') { setSetup(true); setSetting('soup-ai-ready-v4','yes'); setSetting('soup-ai-installed-tier',aiTier); }
       if (started !== version.current) return;
       if (result?.kind === 'suggestions') {setSuggestions(result.questions); if(!result.questions.length) setNotice('No reliable suggested questions found in these lines yet.');}
       else if (result) {
@@ -569,7 +572,7 @@ export default function App() {
       <section className="box capture-box" aria-label="Add to your note">
         <form className="capture-row capture-inline" onSubmit={e=>{e.preventDefault();add();}}>
           <input aria-label="New line" ref={entryRef} value={entry} onChange={e=>{setEntry(e.target.value);setDuplicate(null);}} onPaste={e=>{const text=e.clipboardData.getData('text/plain');if (/\r|\n|\u2028|\u2029/u.test(text.trim())) {e.preventDefault();previewText(text,'append');}}} maxLength={240} autoComplete="off" spellCheck={false} placeholder="Write a line" />
-          <button type="submit">ADD NOTE</button><button type="button" className="secondary" onClick={()=>add(false,'todo')}>ADD TO-DO</button>
+          <button type="submit" className="add-note">ADD NOTE</button><button type="button" className="secondary add-todo" onClick={()=>add(false,'todo')}>ADD TO-DO</button>
         </form>
         {duplicate&&<p role="status">This line already exists. <button onClick={()=>add(true,duplicate)}>ADD ANYWAY</button></p>}
       </section>
@@ -578,14 +581,14 @@ export default function App() {
         <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question…" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question) && !isBirthdayList(question) && !personQuestion(question) && !relationQuery(question) && !bornQuestion(question) && !categoryLines(question,data.lines) && !yesNoQuestion(question) && !lastTimeQuestion(question))}>ASK</button></form>
         {scope && data.lines.some(line=>line.id===scope) && <div className="row wrap small"><span>Asking about one line.</span><button className="secondary" onClick={()=>setScope('')}>ASK WHOLE NOTE</button></div>}
 
-        <div className="row wrap small">{(!setup || ai.kind==='error') && <button onClick={()=>void ask('setup')} disabled={busy}>{ai.kind==='error'?'RETRY SETUP':'SET UP OFFLINE AI'}</button>}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>
+        <div className="row wrap small">{(!setup || ai.kind==='error') && <>{(['standard','strong'] as const).map(t=><button key={t} className={t==='strong'?'secondary':''} aria-pressed={aiTier===t} onClick={()=>{setAiTier(t);void ask('setup',undefined,t);}} disabled={busy}>{ai.kind==='error'?'RETRY SETUP':t==='standard'?`SET UP OFFLINE AI · ${megabytes(downloadBytes(tiers.standard.models))} MB`:`STRONGER · ${megabytes(downloadBytes(tiers.strong.models))} MB`}</button>)}</>}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>
         <div className="row wrap small"><button className="secondary" aria-pressed={learn!==null} onClick={()=>{setLearn(learn===null?nextPrompt():null);setLearnAnswer('');}}>ASK ME SOMETHING</button></div>
         {learn!==null&&<form onSubmit={e=>{e.preventDefault();const answer=learnAnswer.trim();if(!answer)return;add(false,undefined,`${learnPrompts[learn][0]}: ${answer}`);setLearnAnswer('');setLearn(nextPrompt());}}>
          <p><strong>{learnPrompts[learn][1]}</strong></p>
          <div className="row capture-row"><input aria-label="Your answer" value={learnAnswer} onChange={e=>setLearnAnswer(e.target.value)} autoComplete="off" maxLength={240}/><button type="submit" disabled={!learnAnswer.trim()}>SAVE ANSWER</button></div>
          <div className="row wrap small"><button type="button" className="secondary" onClick={()=>setLearn(nextPrompt())}>SKIP</button><button type="button" className="secondary" onClick={()=>{setLearn(null);setLearnAnswer('');}}>DONE</button></div>
         </form>}
-        {!setup && !busy && <p className="meta">One-time download: about {megabytes(EXPECTED_DOWNLOAD_BYTES)} MB.</p>}
+        {!setup && !busy && <p className="meta">One-time download kept on this device. Stronger answers more accurately but needs about {megabytes(downloadBytes(tiers.strong.models))} MB and a recent phone.</p>}
         {setup && !busy && ai.kind !== 'error' && <p className="meta">ON-DEVICE AI SET UP · Works offline while this browser keeps its files.</p>}
         {busy && (ai.kind === 'loading' ? <><progress aria-label="AI setup progress" value={Math.min(ai.loaded,ai.total)} max={ai.total}/><p className="meta">Preparing AI · {megabytes(ai.loaded)} / {megabytes(ai.total)} MB</p></> : <p role="status">{ai.kind==='scanning'?`Checking ${ai.checked} of ${ai.total} lines…`:'Working on this device…'}</p>)}
         {ai.kind==='error' && !busy && <p className="notice app-error" role="status">{ai.message}</p>}

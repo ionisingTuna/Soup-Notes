@@ -1,17 +1,19 @@
 import { birthdayAnswer, hasCalendarDate } from './birthdays';
-import { files, models, modelUrl, type Model } from './model-assets.mjs';
+import { files, tiers, modelUrl, type Model } from './model-assets.mjs';
 import { AiError, storageFailure } from './ai-errors';
 export type AiStatus = { kind:'idle' } | {kind:'loading';loaded:number;total:number} | {kind:'scanning';checked:number;total:number} | {kind:'ready'} | {kind:'error';message:string};
 export type Source = { id:string; text:string };
 export type AnswerResult = { kind:'ok'; answer:string; sources:Source[] } | {kind:'conflict'; sources:Source[]} | {kind:'related'; sources:Source[]} | {kind:'low'; sources?:Source[]} | {kind:'empty'};
-export type AiRequest = {mode:'setup'|'ask'|'suggest'; question:string; lines:Source[]};
+export type AiRequest = {mode:'setup'|'ask'|'suggest'; question:string; lines:Source[]; tier?:'standard'|'strong'};
 export type AiResult = AnswerResult | {kind:'suggestions';questions:string[]} | null;
 
 type Transformers = typeof import('@huggingface/transformers');
 const runtime = [ ['ort/ort-wasm-simd-threaded.mjs',24381], ['ort/ort-wasm-simd-threaded.wasm',14264838] ] as const;
 const root = () => new URL('../', self.location.href);
 const cacheKey = (model: Model, file:string) => new URL(`offline-model/${model.rev}/${file}`,root()).href;
-export const EXPECTED_DOWNLOAD_BYTES = models.reduce((sum,m)=>sum + [...m.sizes,...m.chunks].reduce<number>((a,b)=>a+b,0),0) + runtime.reduce((sum,r)=>sum+r[1],0);
+let models:Model[] = tiers.standard.models;
+export const downloadBytes = (list:Model[]) => list.reduce((sum,m)=>sum + [...m.sizes,...m.chunks].reduce<number>((a,b)=>a+b,0),0) + runtime.reduce((sum,r)=>sum+r[1],0);
+export const EXPECTED_DOWNLOAD_BYTES = downloadBytes(models);
 const cacheName = 'soup-ai-assets-v4';
 const downloads = () => [
   ...runtime.map(([path,size]) => ({ key:new URL(path,root()).href,url:new URL(path,root()).href,size, name:path.endsWith('.wasm')?'app WASM runtime':'app runtime module' })),
@@ -40,7 +42,7 @@ async function prepareCache(install:boolean, progress:(status:AiStatus)=>void) {
         transform(chunk,controller) {
           count += chunk.byteLength;
           if (count > asset.size) {mismatch=true;throw new Error('Unexpected asset length');}
-          if(count-reported>=256*1024){reported=count;progress({kind:'loading',loaded:done+count,total:EXPECTED_DOWNLOAD_BYTES});}
+          if(count-reported>=256*1024){reported=count;progress({kind:'loading',loaded:done+count,total:downloadBytes(models)});}
           controller.enqueue(chunk);
         },
         flush() { if (count !== asset.size) {mismatch=true;throw new Error('Incomplete asset');} },
@@ -53,7 +55,7 @@ async function prepareCache(install:boolean, progress:(status:AiStatus)=>void) {
       if (!(await cache.match(asset.key))) throw new AiError({code:'storage-unavailable',asset:name});
     }
     done += asset.size;
-    if (install) progress({kind:'loading',loaded:done,total:EXPECTED_DOWNLOAD_BYTES});
+    if (install) progress({kind:'loading',loaded:done,total:downloadBytes(models)});
   }
   return cache;
 }
@@ -190,6 +192,8 @@ async function suggest(lines:Source[]):Promise<AiResult> {
   return {kind:'suggestions', questions};
 }
 export async function runLocal(request: AiRequest,onStatus:(status:AiStatus)=>void):Promise<AiResult> {
+  const chosen = tiers[request.tier ?? 'standard']?.models ?? tiers.standard.models;
+  if (chosen !== models) { models = chosen; ready = false; previous = undefined; }
   try {await ensureModels(request.mode==='setup',onStatus);} catch(error){if(error instanceof AiError)throw error;throw new AiError({code:'runtime'});}
   if(request.mode==='ask') return questionAnswer(request.question,request.lines,onStatus);
   if(request.mode==='suggest') return suggest(request.lines);
