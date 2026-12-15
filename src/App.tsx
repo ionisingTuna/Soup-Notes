@@ -1,3 +1,4 @@
+import {learnPrompts} from './prompts';
 import {PatternLock} from './pattern-lock';
 import {categoryLines} from './categories';
 import {fixGrammar} from './grammar';
@@ -38,7 +39,7 @@ export default function App() {
   const [locked,setLocked]=useState(()=>!!localStorage.getItem(sealedKey)&&!lockActive());
   const [pass,setPass]=useState(''),[repeat,setRepeat]=useState(''),[lockError,setLockError]=useState(''),[locking,setLocking]=useState(false);
   const [changing,setChanging]=useState(false),[currentPass,setCurrentPass]=useState('');
-  const [resetText,setResetText]=useState(''),[showEncryption,setShowEncryption]=useState(false),[patternMode,setPatternMode]=useState(false),[showMore,setShowMore]=useState(false);
+  const [resetText,setResetText]=useState(''),[showEncryption,setShowEncryption]=useState(false),[patternMode,setPatternMode]=useState(false),[showMore,setShowMore]=useState(false),[learn,setLearn]=useState<number|null>(null),[learnAnswer,setLearnAnswer]=useState('');
   const [hasPasskey,setHasPasskey]=useState(()=>!!localStorage.getItem(passkeySlot));
   const [backupPending,setBackupPending]=useState('');
   const [initial] = useState(readNote);
@@ -194,8 +195,8 @@ export default function App() {
     }
   }
 
-  function add(allowDuplicate = false, kind:'note'|'todo'='note') {
-    const captured = (entryRef.current?.value??entry).replace(/[\u2028\u2029]/g,' ').trim();
+  function add(allowDuplicate = false, kind:'note'|'todo'='note', preset?:string) {
+    const captured = (preset ?? entryRef.current?.value ?? entry).replace(/[\u2028\u2029]/g,' ').trim();
     if (!captured) return;
     const text=kind==='todo' && !/^\[[xX ]\]\s/.test(captured)?`[ ] ${captured}`:captured;
     const lines=current.current.note.lines;
@@ -495,6 +496,15 @@ export default function App() {
   const filterLabel = focusId ? 'Showing one open to-do' : staleOnly ? 'Showing lines untouched for 90 days' : [dueOnly ? 'due soon or overdue' : '', tasksOnly ? 'open to-dos' : '', filter.trim() ? `matches for “${filter.trim()}”` : ''].filter(Boolean).join(' · ');
   function showAll(){setFilter('');setTasksOnly(false);setFocusId('');setStaleOnly(false);setDueOnly(false);}
   function openAsk(focus=false){requestAnimationFrame(()=>{const el=document.querySelector<HTMLElement>(focus?'[aria-label="Question"]':'#ask');el?.focus({preventScroll:true});el?.scrollIntoView({block:'center'});});}
+  function nextPrompt(){
+   const asked:number[]=JSON.parse(setting('soup-learn-asked')||'[]');
+   const openIdx=learnPrompts.map((_,i)=>i).filter(i=>!asked.includes(i));
+   const pool=openIdx.length?openIdx:learnPrompts.map((_,i)=>i);
+   const pick=pool[Math.floor(Math.random()*pool.length)];
+   if(!openIdx.length)setSetting('soup-learn-asked','[]');
+   setSetting('soup-learn-asked',JSON.stringify([...asked,pick].slice(-learnPrompts.length)));
+   return pick;
+  }
   function backToNotes(focus=false){requestAnimationFrame(()=>{const el=focus?entryRef.current:document.querySelector<HTMLElement>('#note');el?.focus({preventScroll:true});el?.scrollIntoView({block:'nearest'});});}
   function backToAnswer(id:string){requestAnimationFrame(()=>{const source=document.getElementById(`source-${id}`);source?.focus({preventScroll:true});source?.scrollIntoView({block:'center'});});setFromAnswer('');}
   const formatBytes=(n:number)=>n<1000?`${n} B`:n<1_000_000?`${(n/1000).toFixed(1)} KB`:`${(n/1_000_000).toFixed(1)} MB`;
@@ -560,6 +570,12 @@ export default function App() {
         {scope && data.lines.some(line=>line.id===scope) && <div className="row wrap small"><span>Asking about one line.</span><button className="secondary" onClick={()=>setScope('')}>ASK WHOLE NOTE</button></div>}
 
         <div className="row wrap small">{(!setup || ai.kind==='error') && <button onClick={()=>void ask('setup')} disabled={busy}>{ai.kind==='error'?'RETRY SETUP':'SET UP OFFLINE AI'}</button>}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>
+        <div className="row wrap small"><button className="secondary" aria-pressed={learn!==null} onClick={()=>{setLearn(learn===null?nextPrompt():null);setLearnAnswer('');}}>ASK ME SOMETHING</button></div>
+        {learn!==null&&<form onSubmit={e=>{e.preventDefault();const answer=learnAnswer.trim();if(!answer)return;add(false,undefined,`${learnPrompts[learn][0]}: ${answer}`);setLearnAnswer('');setLearn(nextPrompt());}}>
+         <p><strong>{learnPrompts[learn][1]}</strong></p>
+         <div className="row capture-row"><input aria-label="Your answer" value={learnAnswer} onChange={e=>setLearnAnswer(e.target.value)} autoComplete="off" maxLength={240}/><button type="submit" disabled={!learnAnswer.trim()}>SAVE ANSWER</button></div>
+         <div className="row wrap small"><button type="button" className="secondary" onClick={()=>setLearn(nextPrompt())}>SKIP</button><button type="button" className="secondary" onClick={()=>{setLearn(null);setLearnAnswer('');}}>DONE</button></div>
+        </form>}
         {!setup && !busy && <p className="meta">One-time download: about {megabytes(EXPECTED_DOWNLOAD_BYTES)} MB.</p>}
         {setup && !busy && ai.kind !== 'error' && <p className="meta">ON-DEVICE AI SET UP · Works offline while this browser keeps its files.</p>}
         {busy && (ai.kind === 'loading' ? <><progress aria-label="AI setup progress" value={Math.min(ai.loaded,ai.total)} max={ai.total}/><p className="meta">Preparing AI · {megabytes(ai.loaded)} / {megabytes(ai.total)} MB</p></> : <p role="status">{ai.kind==='scanning'?`Checking ${ai.checked} of ${ai.total} lines…`:'Working on this device…'}</p>)}
