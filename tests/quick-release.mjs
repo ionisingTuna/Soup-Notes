@@ -4,7 +4,7 @@ const url=process.env.SOUP_URL??'http://localhost:4173/';
 const browser=await chromium.launch({channel:process.env.SOUP_CHROME??'chrome'});
 try{
  const page=await browser.newPage({viewport:{width:390,height:844}});
- const button=name=>page.getByRole('button',{name,exact:true});
+ const button=name=>page.getByRole('button',{name:name==='ADD'?/^ADD( NOTE)?$/:name,exact:name!=='ADD'});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(url);for(const n of ['Note passphrase','Repeat note passphrase'])await page.getByRole('textbox',{name:n,exact:true}).fill('quick release synthetic phrase');await button('ENCRYPT NOTE').click();await page.getByRole('textbox',{name:'New line'}).fill('Lou birthday 23 December');await button('ADD').click();
  await page.getByRole('textbox',{name:'Question'}).fill('When is Lou birthday?');await button('ASK').click();await page.getByRole('button',{name:'Jump to source: Lou birthday 23 December'}).waitFor({timeout:8000});

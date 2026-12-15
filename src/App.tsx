@@ -1,3 +1,4 @@
+import {PatternLock} from './pattern-lock';
 import {categoryLines} from './categories';
 import {fixGrammar} from './grammar';
 import {passphraseHint} from './passphrase-hint';
@@ -37,7 +38,7 @@ export default function App() {
   const [locked,setLocked]=useState(()=>!!localStorage.getItem(sealedKey)&&!lockActive());
   const [pass,setPass]=useState(''),[repeat,setRepeat]=useState(''),[lockError,setLockError]=useState(''),[locking,setLocking]=useState(false);
   const [changing,setChanging]=useState(false),[currentPass,setCurrentPass]=useState('');
-  const [resetText,setResetText]=useState(''),[showEncryption,setShowEncryption]=useState(false);
+  const [resetText,setResetText]=useState(''),[showEncryption,setShowEncryption]=useState(false),[patternMode,setPatternMode]=useState(false),[showMore,setShowMore]=useState(false);
   const [hasPasskey,setHasPasskey]=useState(()=>!!localStorage.getItem(passkeySlot));
   const [backupPending,setBackupPending]=useState('');
   const [initial] = useState(readNote);
@@ -307,14 +308,14 @@ export default function App() {
    try{eraseNote();closeLock();resetSignal.current?.postMessage('reset');location.reload();}
    catch{setLockError('Could not finish starting over. Try reloading the app.');}
   }
-  async function handleLock(byPasskey=false){
+  async function handleLock(byPasskey=false,phrase=pass,confirm=repeat){
    setLockError('');setLocking(true);
    try{
-    if(locked){const raw=localStorage.getItem(sealedKey);if(!raw)throw new Error('Missing note');if(byPasskey)await unlockWithPasskey(raw);else await unlockNote(raw,pass);finishMigration();}
+    if(locked){const raw=localStorage.getItem(sealedKey);if(!raw)throw new Error('Missing note');if(byPasskey)await unlockWithPasskey(raw);else await unlockNote(raw,phrase);finishMigration();}
     else{
-     if(pass!==repeat)throw new Error('Passphrases do not match.');
-     if(!pass)throw new Error('Enter a non-empty passphrase.');
-     await createLock(pass);migrateNote(current.current.raw);
+     if(phrase!==confirm)throw new Error('Passphrases do not match.');
+     if(!phrase)throw new Error('Enter a non-empty passphrase.');
+     await createLock(phrase);migrateNote(current.current.raw);
     }
     if(!locked)void navigator.storage?.persist?.().catch(()=>{});
     const opened=readNote();if(opened.error)throw new Error('Unreadable note');
@@ -429,10 +430,6 @@ export default function App() {
   const open = data.lines.filter(line => /^\[ \]\s/.test(line.text));
   const staleLines = data.lines.filter(line => stale(line, clock));
   const displayed = clock;
-  const weekStart = new Date(clock);
-  weekStart.setHours(0,0,0,0);
-  weekStart.setDate(weekStart.getDate() - (weekStart.getDay()+6)%7);
-  const doneThisWeek = data.lines.filter(line=>done(line) && !!line.doneAt && Date.parse(line.doneAt)>=weekStart.getTime()).length;
   const visible = rank(focusId ? open.filter(line=>line.id===focusId) : data.lines.filter(line => !line.archiveDivider && (!dueOnly || isDueSoon(line.text,clock)) && (!staleOnly || stale(line, clock)) && (!tasksOnly || open.includes(line)) && (!filter.trim() || matches(plainLine(line),filter))));
   const moveTop = (line: Line) => {
     const rest=data.lines.filter(l=>l.id!==line.id);
@@ -522,14 +519,18 @@ export default function App() {
   const lockPanel=<section className="box" id="note-lock" aria-label="Note encryption">
    {locked?<h2>Unlock Soup Notes</h2>:<h2>Encrypt your note</h2>}
    <p>{locked?'Unlock the notes on this device.':'Choose a passphrase. This encrypts notes, undo history and deletions in this browser, and lets you download encrypted backups. Keep the passphrase somewhere safe. There is no reset that retains the notes.'}</p>
-   <form onSubmit={e=>{e.preventDefault();void handleLock();}}>
+   <div className="row wrap small"><button type="button" className="secondary" aria-pressed={patternMode} onClick={()=>{setPatternMode(!patternMode);setPass('');setRepeat('');setLockError('');}}>{patternMode?'USE PASSPHRASE':'USE PATTERN'}</button></div>
+   {patternMode?<><p className="meta">{locked?'Draw your pattern to unlock.':'Draw a pattern twice. Patterns are quick but much easier to guess than a passphrase, and anyone who sees you draw it can open your notes.'}</p>
+    <PatternLock label={locked?'Unlock pattern':'Set pattern'} onDraw={pattern=>{if(locked){setPass(pattern);void handleLock(false,pattern,pattern);}else if(!pass){setPass(pattern);setNotice('Draw the same pattern again to confirm.');}else{setRepeat(pattern);void handleLock(false,pass,pattern);}}}/>
+    {pass&&!locked&&<p className="meta">Pattern drawn once. Draw it again to confirm.</p>}
+   </>:<form onSubmit={e=>{e.preventDefault();void handleLock();}}>
     <label>Passphrase <input type="password" aria-label="Note passphrase" autoComplete={locked?'current-password':'new-password'} value={pass} aria-describedby={locked?undefined:'passphrase-hint'} onChange={e=>setPass(e.target.value)} required/></label>
     {!locked&&<p id="passphrase-hint" className="meta" aria-live="polite">{passphraseHint(pass)} Length is only a guide to how hard it is to guess. The encryption is the same at every length.</p>}
     {!locked&&<label>Repeat passphrase <input type="password" aria-label="Repeat note passphrase" autoComplete="new-password" value={repeat} onChange={e=>setRepeat(e.target.value)} required/></label>}
     <button disabled={locking}>{locked?'UNLOCK':'ENCRYPT NOTE'}</button>
     {locked&&hasPasskey&&<button type="button" className="secondary" disabled={locking} onClick={()=>void handleLock(true)}>UNLOCK WITH PASSKEY</button>}
 
-   </form>
+   </form>}
    {locked&&<section aria-label="Start over">
     <h3>Forgot passphrase? Start over</h3>
     <p>{hasPasskey?'Try your passkey first. ':''}Starting over permanently deletes this browser’s note and undo history. Other devices and downloaded backups are unchanged. You can keep an encrypted copy first; opening it still requires the old passphrase.</p>
@@ -549,7 +550,7 @@ export default function App() {
       <section className="box capture-box" aria-label="Add to your note">
         <form className="capture-row capture-inline" onSubmit={e=>{e.preventDefault();add();}}>
           <input aria-label="New line" ref={entryRef} value={entry} onChange={e=>{setEntry(e.target.value);setDuplicate(null);}} onPaste={e=>{const text=e.clipboardData.getData('text/plain');if (/\r|\n|\u2028|\u2029/u.test(text.trim())) {e.preventDefault();previewText(text,'append');}}} maxLength={240} autoComplete="off" spellCheck={false} placeholder="Write a line" />
-          <button type="submit">ADD</button><button type="button" className="secondary" onClick={()=>add(false,'todo')}>ADD TO-DO</button>
+          <button type="submit">ADD NOTE</button><button type="button" className="secondary" onClick={()=>add(false,'todo')}>ADD TO-DO</button>
         </form>
         {duplicate&&<p role="status">This line already exists. <button onClick={()=>add(true,duplicate)}>ADD ANYWAY</button></p>}
       </section>
@@ -591,10 +592,11 @@ export default function App() {
         </section><section aria-label="Backup and lock">
         <div className="row wrap small">
          <button className="secondary" onClick={download}>ENCRYPTED BACKUP</button><button className="secondary" onClick={()=>location.reload()}>LOCK NOTES</button>
-         {!hasPasskey&&typeof PublicKeyCredential!=='undefined'&&<button className="secondary" disabled={locking} onClick={()=>void addPasskey()}>ADD PASSKEY</button>}
+         <button className="secondary" aria-expanded={showMore} onClick={()=>setShowMore(!showMore)}>MORE</button>
+         {showMore&&<>{!hasPasskey&&typeof PublicKeyCredential!=='undefined'&&<button className="secondary" disabled={locking} onClick={()=>void addPasskey()}>ADD PASSKEY</button>}
 
          <button className="secondary" onClick={()=>{setChanging(!changing);setBackupPending('');setPass('');setRepeat('');setCurrentPass('');setLockError('');}}>CHANGE PASSPHRASE</button>
-         <button className="secondary" onClick={()=>importRef.current?.click()}>IMPORT .TXT</button>
+         <button className="secondary" onClick={()=>importRef.current?.click()}>IMPORT .TXT</button></>}
          <input hidden type="file" ref={importRef} accept="text/plain,.txt" onChange={async e=>{const el=e.currentTarget;const f=el.files?.[0];el.value='';if(!f)return;if(f.size>8000000)return setNotice('This backup is too large.');try{const text=await f.text();if(text.startsWith('SOUPTXT1:')||text.startsWith('SOUPDOC1:')){setChanging(false);setCurrentPass('');setRepeat('');setPass('');setLockError('');setBackupPending(text);}else previewText(text,'merge');}catch{setNotice('Could not read the backup.');}}}/>
         </div>
         {changing&&<form className="pass-change" onSubmit={e=>{e.preventDefault();void changePassphrase();}}>
@@ -607,11 +609,11 @@ export default function App() {
         </form>}
         {backupPending&&<form onSubmit={e=>{e.preventDefault();void restoreBackup();}}><label>Backup passphrase <input type="password" aria-label="Encrypted text passphrase" autoComplete="off" value={pass} onChange={e=>setPass(e.target.value)} required/></label><button disabled={locking}>DECRYPT FOR PREVIEW</button><button type="button" className="secondary" onClick={()=>{setBackupPending('');setPass('');setLockError('');}}>CANCEL</button>{lockError&&<p role="status">{lockError}</p>}</form>}
       {lockError&&!backupPending&&<p role="status">{lockError}</p>}</section>
-      <div className="row wrap small"><button className="secondary" aria-expanded={showEncryption} onClick={()=>setShowEncryption(!showEncryption)}>ABOUT ENCRYPTION</button></div>
+      {showMore&&<><div className="row wrap small"><button className="secondary" aria-expanded={showEncryption} onClick={()=>setShowEncryption(!showEncryption)}>ABOUT ENCRYPTION</button></div>
         {showEncryption&&<p className="meta">Notes, undo history and deletion history are encrypted in this browser. New backups are encrypted and need their passphrase. Wi-Fi sync encrypts pairing details and sends notes over an encrypted direct connection. Display settings and files already exported as plain text are not passphrase-encrypted.</p>}
-      <section aria-label="More tools"><div className="row wrap small"></div>
-<p className="meta">{data.lines.length} total · {doneThisWeek} done this week{data.updated ? ` · ${new Date(data.updated).toLocaleString()}` : ''}</p>
-      <BackupTools text={lockActive()?'':textOf(data.lines)} preview={text=>{previewText(text,'replace');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} reset={reset} canReset={!!(data.lines.length||setup)}/>{offlineLink && <p className="meta">Use your browser's install or add-to-home-screen menu. The installed icon opens in quick capture. Offline use needs the first online visit; AI needs its separate setup.</p>}<p className="meta">Version {release.version}</p></section>
+      <BackupTools text={lockActive()?'':textOf(data.lines)} preview={text=>{previewText(text,'replace');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} reset={reset} canReset={!!(data.lines.length||setup)}/></>}
+      <section aria-label="More tools">
+      {offlineLink && <p className="meta">Use your browser's install or add-to-home-screen menu. The installed icon opens in quick capture. Offline use needs the first online visit; AI needs its separate setup.</p>}<p className="meta">Version {release.version}</p></section>
       </section>
       <section className="box note-box" aria-labelledby="note"><h2 id="note" tabIndex={-1}>YOUR NOTE</h2>
         <div className="row wrap"><input aria-label="Find in note" placeholder="Find a line" value={filter} onChange={e=>{setFilter(e.target.value);setFocusId('');}} autoComplete="off" spellCheck={false}/></div>

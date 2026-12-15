@@ -51,3 +51,6 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}.note-box 
 .line-actions .uses{width:7ch;flex:none;text-align:right}
 .line-meta{display:block;font-size:.7rem;color:#4e4e43}
 @media(max-width:849px){.line-groups{display:flex;flex-direction:column}.line-groups section[aria-labelledby="todo-lines"]{order:-1}}
+.pattern-lock{display:grid;grid-template-columns:repeat(3,64px);gap:14px;justify-content:center;padding:12px 0;touch-action:none;user-select:none}
+.pattern-dot{width:64px;height:64px;min-height:64px;border-radius:50%;border:2px solid var(--ink);background:var(--panel)}
+.pattern-dot.selected{background:var(--ink)}
