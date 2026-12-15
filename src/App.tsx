@@ -4,7 +4,7 @@ import {categoryLines} from './categories';
 import {fixGrammar} from './grammar';
 import {passphraseHint} from './passphrase-hint';
 import {personNotes,personQuestion} from './person-notes';
-import {bornAnswer,bornQuestion,relationAnswer,relationQuery,yesNoAnswer,yesNoQuestion} from './relation-notes';
+import {bornAnswer,bornQuestion,lastTimeAnswer,lastTimeQuestion,relationAnswer,relationQuery,yesNoAnswer,yesNoQuestion} from './relation-notes';
 import {closeLock,createLock,lockActive,openTextBackup,sealNote,unlockNote,enrollPasskey,unlockWithPasskey,passkeySlot,rotatePassphrase} from './note-lock';
 import SyncBoundary from './SyncBoundary';
 import { clearSoundCheckpoint } from './sound-checkpoint';
@@ -39,7 +39,7 @@ export default function App() {
   const [locked,setLocked]=useState(()=>!!localStorage.getItem(sealedKey)&&!lockActive());
   const [pass,setPass]=useState(''),[repeat,setRepeat]=useState(''),[lockError,setLockError]=useState(''),[locking,setLocking]=useState(false);
   const [changing,setChanging]=useState(false),[currentPass,setCurrentPass]=useState('');
-  const [resetText,setResetText]=useState(''),[showEncryption,setShowEncryption]=useState(false),[patternMode,setPatternMode]=useState(false),[showMore,setShowMore]=useState(false),[learn,setLearn]=useState<number|null>(null),[learnAnswer,setLearnAnswer]=useState('');
+  const [resetText,setResetText]=useState(''),[showEncryption,setShowEncryption]=useState(false),[patternMode,setPatternMode]=useState(false),[showMore,setShowMore]=useState(false),[learn,setLearn]=useState<number|null>(null),[learnAnswer,setLearnAnswer]=useState(''),[mobileTab,setMobileTab]=useState<'ask'|'todos'|'notes'|'settings'>('todos');
   const [hasPasskey,setHasPasskey]=useState(()=>!!localStorage.getItem(passkeySlot));
   const [backupPending,setBackupPending]=useState('');
   const [initial] = useState(readNote);
@@ -261,7 +261,7 @@ export default function App() {
     const all = current.current.note.lines;
     if (all.some(line => ids.includes(line.id))) commit(all.map(line => ids.includes(line.id) ? {...line, uses: line.uses + 1, touched:new Date().toISOString()} : line), 'use');
   }
-  function jump(id: string) { setFromAnswer(id); bump([id]); setFilter(''); setTasksOnly(false); setDueOnly(false); setStaleOnly(false); setFocusId(''); setTarget({id,delay:Date.now()}); }
+  function jump(id: string) { setFromAnswer(id); bump([id]); const target=data.lines.find(l=>l.id===id); if(target)setMobileTab(isTask(target)?'todos':'notes'); setFilter(''); setTasksOnly(false); setDueOnly(false); setStaleOnly(false); setFocusId(''); setTarget({id,delay:Date.now()}); }
   function undo() {
     const note = current.current.note;
     const snapshot = note.history.at(-1);
@@ -364,6 +364,12 @@ export default function App() {
         setCountAnswer('');setFromAnswer('');
         const sources=category.map(line=>({id:line.id,text:plainLine(line)}));
         bump(sources.map(s=>s.id));setAnswer({kind:'related',sources});return;
+      }
+      const lastTime=lastTimeAnswer(q,data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line),date:line.date,created:line.created})));
+      if(lastTimeQuestion(q)){
+        setCountAnswer('');setFromAnswer('');
+        if(lastTime&&lastTime.kind==='ok'){const result:AnswerResult={kind:'ok',answer:lastTime.answer,sources:[lastTime.source]};bump([lastTime.source.id]);setAnswer(result);return;}
+        setAnswer({kind:'low'});return;
       }
       const yesNo=yesNoAnswer(q,data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})));
       if(yesNoQuestion(q)&&(!yesNo||yesNo.kind==='none')){setCountAnswer('');setFromAnswer('');setAnswer({kind:'low'});return;}
@@ -506,7 +512,7 @@ export default function App() {
    return pick;
   }
   function backToNotes(focus=false){requestAnimationFrame(()=>{const el=focus?entryRef.current:document.querySelector<HTMLElement>('#note');el?.focus({preventScroll:true});el?.scrollIntoView({block:'nearest'});});}
-  function backToAnswer(id:string){requestAnimationFrame(()=>{const source=document.getElementById(`source-${id}`);source?.focus({preventScroll:true});source?.scrollIntoView({block:'center'});});setFromAnswer('');}
+  function backToAnswer(id:string){setMobileTab('ask');requestAnimationFrame(()=>{const source=document.getElementById(`source-${id}`);source?.focus({preventScroll:true});source?.scrollIntoView({block:'center'});});setFromAnswer('');}
   const formatBytes=(n:number)=>n<1000?`${n} B`:n<1_000_000?`${(n/1000).toFixed(1)} KB`:`${(n/1_000_000).toFixed(1)} MB`;
   const saveLabel = failure ? 'SAVE UNAVAILABLE' : 'ENCRYPTED ON THIS DEVICE';
   const renderLines=(rows:Line[])=>(
@@ -552,7 +558,10 @@ export default function App() {
   </section>;
   if(locked||!lockActive())return <main className="page"><header className="app-header"><div className="app-title"><h1>Soup Notes</h1><span className="app-version">V.{release.version.split('.').at(-1)}</span></div></header>{lockPanel}</main>;
   return (
-    <main className={`page text-${size}`} onKeyDown={e=>{ if(!e.altKey || e.ctrlKey || e.metaKey) return; const keys:Record<string,()=>void>={a:()=>backToNotes(true),f:()=>document.querySelector<HTMLInputElement>('[aria-label="Find in note"]')?.focus(),q:()=>openAsk(true),u:undo,s:download};if(keys[e.key.toLowerCase()]){e.preventDefault();keys[e.key.toLowerCase()]();}}}>
+    <main className={`page text-${size} tab-${mobileTab}`} onKeyDown={e=>{ if(!e.altKey || e.ctrlKey || e.metaKey) return; const keys:Record<string,()=>void>={a:()=>backToNotes(true),f:()=>document.querySelector<HTMLInputElement>('[aria-label="Find in note"]')?.focus(),q:()=>openAsk(true),u:undo,s:download};if(keys[e.key.toLowerCase()]){e.preventDefault();keys[e.key.toLowerCase()]();}}}>
+      <nav className="mobile-tabs" role="tablist" aria-label="Sections">
+       {(['todos','notes','ask','settings'] as const).map(tab=><button key={tab} role="tab" aria-selected={mobileTab===tab} className={mobileTab===tab?'active':''} onClick={()=>setMobileTab(tab)}>{tab==='ask'?'AI CHAT':tab==='todos'?'TO-DOS':tab==='notes'?'NOTES':'SETTINGS'}</button>)}
+      </nav>
       <header className="app-header"><div className="app-title"><h1>Soup Notes</h1><span className="app-version">{data.lines.filter(l=>!l.archiveDivider).length} {data.lines.filter(l=>!l.archiveDivider).length===1?'note':'notes'} · {formatBytes(new Blob([textOf(data.lines)]).size)}</span><span className="app-version" title={`Release ${release.version}${shell?' · Available offline':''}`}>V.{release.version.split('.').at(-1)}</span></div>
       </header>
       {newVersion&&<p className="notice" role="status">New version available. <button className="secondary" onClick={()=>location.reload()}>RELOAD APP</button></p>}
@@ -566,7 +575,7 @@ export default function App() {
       </section>
       <section className="box ask-box" aria-labelledby="ask">
         <h2 id="ask" tabIndex={-1}>ASK YOUR NOTE</h2>
-        <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question…" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question) && !isBirthdayList(question) && !personQuestion(question) && !relationQuery(question) && !bornQuestion(question) && !categoryLines(question,data.lines) && !yesNoQuestion(question))}>ASK</button></form>
+        <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question…" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question) && !isBirthdayList(question) && !personQuestion(question) && !relationQuery(question) && !bornQuestion(question) && !categoryLines(question,data.lines) && !yesNoQuestion(question) && !lastTimeQuestion(question))}>ASK</button></form>
         {scope && data.lines.some(line=>line.id===scope) && <div className="row wrap small"><span>Asking about one line.</span><button className="secondary" onClick={()=>setScope('')}>ASK WHOLE NOTE</button></div>}
 
         <div className="row wrap small">{(!setup || ai.kind==='error') && <button onClick={()=>void ask('setup')} disabled={busy}>{ai.kind==='error'?'RETRY SETUP':'SET UP OFFLINE AI'}</button>}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>

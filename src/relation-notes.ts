@@ -110,3 +110,28 @@ export function yesNoAnswer<S extends {id:string;text:string}>(q:string,lines:S[
  if(negative.length&&positive.length)return {kind:'conflict' as const,hits:[positive[0],negative[0]]};
  return {kind:'ok' as const,hits,answer:negative.length?'No':'Yes'};
 }
+const pastTense:Record<string,string>={drank:'drink',ate:'eat',took:'take',went:'go',had:'have',did:'do',saw:'see',bought:'buy',made:'make',ran:'run',met:'meet',read:'read',wrote:'write',drove:'drive',slept:'sleep',swam:'swim',spoke:'speak',got:'get',gave:'give',came:'come',left:'leave',felt:'feel',drunk:'drink'};
+const stem=(w:string)=>{const l=w.toLowerCase();return pastTense[l]??l.replace(/(ing|ed|es|s)$/,'');};
+export function lastTimeAnswer<S extends {id:string;text:string;date?:string;created?:string}>(q:string,lines:S[]){
+ const clean=tidy(q).replace(/[?.!]+$/,'');
+ const m=clean.match(/^(?:when was the last time (?:i|we) (.+)|when did (?:i|we) last (.+))$/iu);
+ if(!m)return null;
+ const activity=(m[1]??m[2]).trim();
+ const words=activity.toLowerCase().split(/[^\p{L}\p{M}]+/u).filter(w=>w.length>2&&!['the','and','with','any','some','that','this','time','last','today','yesterday'].includes(w));
+ if(!words.length)return null;
+ const stems=words.map(stem);
+ const hits=lines.filter(line=>{
+  const text=line.text.toLowerCase();
+  const lineStems=text.split(/[^\p{L}\p{M}]+/u).filter(Boolean).map(stem);
+  return stems.every(s=>lineStems.some(ls=>ls.startsWith(s)||s.startsWith(ls)));
+ });
+ if(!hits.length)return {kind:'none' as const};
+ const stamp=(line:S)=>line.date?Date.parse(`${line.date}T00:00:00`):Date.parse(line.created??'')||0;
+ const latest=hits.reduce((a,b)=>stamp(b)>=stamp(a)?b:a);
+ const when=latest.date??(Date.parse(latest.created??'')?new Date(latest.created!).toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'}):undefined);
+ if(!when)return {kind:'none' as const};
+ return {kind:'ok' as const,source:latest,answer:String(when)};
+}
+export function lastTimeQuestion(q:string){
+ return /^when (?:was the last time (?:i|we)|did (?:i|we) last) /iu.test(tidy(q).replace(/[?.!]+$/,''));
+}

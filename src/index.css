@@ -54,3 +54,15 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}.note-box 
 .pattern-lock{display:grid;grid-template-columns:repeat(3,64px);gap:14px;justify-content:center;padding:12px 0;touch-action:none;user-select:none}
 .pattern-dot{width:64px;height:64px;min-height:64px;border-radius:50%;border:2px solid var(--ink);background:var(--panel)}
 .pattern-dot.selected{background:var(--ink)}
+.mobile-tabs{display:none}
+@media(max-width:849px){
+ .mobile-tabs{display:flex;gap:6px;margin:8px 0}
+ .mobile-tabs button{flex:1;font-size:.78rem}
+ .mobile-tabs button.active{background:var(--ink);color:var(--panel)}
+ .tab-ask .note-box,.tab-ask .transfer{display:none}
+ .tab-todos .ask-box,.tab-todos .transfer{display:none}
+ .tab-todos section[aria-labelledby="note-lines"]{display:none}
+ .tab-notes .ask-box,.tab-notes .transfer{display:none}
+ .tab-notes section[aria-labelledby="todo-lines"]{display:none}
+ .tab-settings .ask-box,.tab-settings .note-box,.tab-settings .capture-box{display:none}
+}
