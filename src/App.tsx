@@ -1,6 +1,6 @@
 import {passphraseHint} from './passphrase-hint';
 import {personNotes,personQuestion} from './person-notes';
-import {relationAnswer,relationQuery} from './relation-notes';
+import {bornAnswer,bornQuestion,relationAnswer,relationQuery} from './relation-notes';
 import {closeLock,createLock,lockActive,openTextBackup,sealNote,unlockNote,enrollPasskey,unlockWithPasskey,passkeySlot,rotatePassphrase} from './note-lock';
 import SyncBoundary from './SyncBoundary';
 import { clearSoundCheckpoint } from './sound-checkpoint';
@@ -354,6 +354,12 @@ export default function App() {
         const entries=birthdayEntries(data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})));
         setCountAnswer('');setFromAnswer('');setAnswer(null);setBirthdayList(entries);return;
       }
+      const born=bornAnswer(q,data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})));
+      if(born&&(born.kind==='ok'||born.kind==='conflict')){
+        setCountAnswer('');setFromAnswer('');
+        const result:AnswerResult=born.kind==='ok'?{kind:'ok',answer:born.answer,sources:[born.hits[0].source]}:{kind:'conflict',sources:born.hits.map(h=>h.source)};
+        bump(result.sources.map(s=>s.id));setAnswer(result);setAnswerLog(old=>[{q,body:answerText(result)},...old].slice(0,5));return;
+      }
       const found=birthdayFromNote(q);
       if(found){
         setCountAnswer('');setFromAnswer('');
@@ -545,7 +551,7 @@ export default function App() {
       </section>
       <section className="box ask-box" aria-labelledby="ask">
         <h2 id="ask" tabIndex={-1}>ASK YOUR NOTE</h2>
-        <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question…" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question) && !isBirthdayList(question) && !personQuestion(question) && !relationQuery(question))}>ASK</button></form>
+        <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question…" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question) && !isBirthdayList(question) && !personQuestion(question) && !relationQuery(question) && !bornQuestion(question))}>ASK</button></form>
         {scope && data.lines.some(line=>line.id===scope) && <div className="row wrap small"><span>Asking about one line.</span><button className="secondary" onClick={()=>setScope('')}>ASK WHOLE NOTE</button></div>}
 
         <div className="row wrap small">{(!setup || ai.kind==='error') && <button onClick={()=>void ask('setup')} disabled={busy}>{ai.kind==='error'?'RETRY SETUP':'SET UP OFFLINE AI'}</button>}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>

@@ -41,3 +41,33 @@ export function relationAnswer<S extends {id:string;text:string}>(q:string,lines
  const values=new Set(hits.map(h=>h.answer.toLowerCase()));
  return values.size>1?{kind:'conflict' as const,hits}:{kind:'ok' as const,hits:[hits[0]]};
 }
+export function selfName<S extends {text:string}>(lines:S[]){
+ for(const line of lines){const m=line.text.match(/\bmy name is\s+([\p{L}\p{M}][\p{L}\p{M}'-]*)/iu);if(m)return m[1];}
+ return null;
+}
+export function bornQuestion(q:string){
+ const clean=tidy(q).replace(/[?.!]+$/,'');
+ const m=clean.match(/^where (?:was|is)\s+([\p{L}\p{M}][\p{L}\p{M}' -]{0,63}?)\s+born$/iu)
+  ??clean.match(/^birthplace of\s+([\p{L}\p{M}][\p{L}\p{M}' -]{0,63})$/iu)
+  ??clean.match(/^([\p{L}\p{M}][\p{L}\p{M}' -]{0,63}?)['']s birthplace$/iu);
+ return m?.[1]?.trim()||null;
+}
+export function bornAnswer<S extends {id:string;text:string}>(q:string,lines:S[]){
+ const who=bornQuestion(q);if(!who)return null;
+ const self=selfName(lines),isSelf=!!self&&self.toLowerCase()===who.toLowerCase();
+ const candidates=personNotes(who,lines);
+ if(isSelf)for(const line of lines){if(!candidates.includes(line)&&/\b(?:i|me|my)\b/i.test(line.text))candidates.push(line);}
+ const hits:{source:S;answer:string}[]=[];
+ for(const source of candidates){
+  const text=source.text.replace(/^\[[\d-]+\]\s*/,'');
+  const labeled=text.match(/^([^:]{2,75}):\s*(.+)$/u);
+  if(labeled&&/\b(born|birthplace|birth place)\b/i.test(labeled[1])){hits.push({source,answer:labeled[2].trim()});continue;}
+  const born=text.match(/\bborn\s+(?:in\s+)?([^.;,]+)/iu);
+  if(born)hits.push({source,answer:born[1].trim()});
+ }
+ if(!hits.length)return {kind:'none' as const};
+ const seen=new Map<string,string>();for(const h of hits)if(!seen.has(h.answer.toLowerCase()))seen.set(h.answer.toLowerCase(),h.answer);
+ if(seen.size===1)return {kind:'ok' as const,hits:[hits[0]],answer:hits[0].answer};
+ if(seen.size<=3)return {kind:'ok' as const,hits,answer:[...seen.values()].reverse().join(', ')};
+ return {kind:'conflict' as const,hits};
+}
