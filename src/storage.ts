@@ -40,3 +40,20 @@ export function changeTick(text: string): string {
   if (/^\[ \]\s/.test(text)) return `[x]${text.slice(3)}`;
   return `[ ] ${text}`;
 }
+
+export type Tombstone = { text: string; ts: string };
+const tombKey = 'soup-notes:tombstones:v1';
+export function readTombstones(): Tombstone[] {
+  try {
+    const raw = localStorage.getItem(tombKey);
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.filter((t): t is Tombstone => !!t && typeof (t as Tombstone).text === 'string' && typeof (t as Tombstone).ts === 'string') : [];
+  } catch { return []; }
+}
+export function recordTombstones(entries: Tombstone[]) {
+  if (!entries.length) return;
+  const map = new Map(readTombstones().map(t => [t.text, t.ts]));
+  for (const e of entries) map.set(e.text, map.has(e.text) && map.get(e.text)! > e.ts ? map.get(e.text)! : e.ts);
+  const pruned = [...map.entries()].sort((a, b) => b[1].localeCompare(a[1])).slice(0, 500);
+  try { localStorage.setItem(tombKey, JSON.stringify(pruned.map(([text, ts]) => ({ text, ts })))); } catch { /* storage full; keep in-memory */ }
+}

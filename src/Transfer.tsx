@@ -11,8 +11,8 @@ import { pairedChunkBytes as chunkBytes } from './sound-protocol';
 
 const CameraSync=lazy(()=>import('./CameraSync'));
 
-export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:string;undoSync:()=>boolean;preview:(text:string)=>void;receiveComplete:(text:string)=>string;download:()=>void}) {
-  const [mode,setMode]=useState<'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'>('camera');
+export function Transfer({note,meta,preview,receiveComplete,undoSync,download}:{note:string;meta?:string;undoSync:()=>boolean;preview:(text:string)=>void;receiveComplete:(text:string)=>string;download:()=>void}) {
+  const [mode,setMode]=useState<'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'>('turns');
   function changeMode(next:'sound'|'camera'|'mixed'|'colour'|'wifi'|'grid'|'turns'|'cqr'){setMode(next);}
   const [saved,setSaved]=useState(loadSoundCheckpoint);
   const [localStatus,setLocalStatus]=useState('');
@@ -44,7 +44,7 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     if(!navigator.share || !navigator.canShare?.({files:[file]})){download();setStatus('Share sheet unavailable. Downloaded the text file instead.');return;}
     try {await navigator.share({files:[file],title:'Soup Notes'});}catch(e){if(!(e instanceof Error && e.name==='AbortError'))setStatus('Could not share. Download the text file instead.');}
   }
-  const modesRow=<div className="row wrap">{(['sound','camera','mixed','colour','wifi','grid','turns','cqr'] as const).map(option=><button key={option} className="secondary" aria-pressed={mode===option} onClick={()=>changeMode(option)}>{option==='wifi'?'WI-FI':option==='grid'?'CAMERA ×4':option==='turns'?'TAKE TURNS':option==='cqr'?'COLOUR+':option.toUpperCase()}</button>)}</div>;
+  const modesRow=<div className="row wrap">{(['turns','wifi'] as const).map(option=><button key={option} className="secondary" aria-pressed={mode===option} onClick={()=>changeMode(option)}>{option==='wifi'?'WI-FI':'TAKE TURNS'}</button>)}</div>;
   const statusLine=status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undoSync()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>;
   const textAndQr=<details><summary>Text and QR</summary><div className="row wrap small"><button className="secondary" disabled={!note} onClick={()=>void share()}>SHARE .TXT</button><button className="secondary" disabled={!note || bytes>600} onClick={()=>{if(qr?.note===note){setQr(null);return;}void QRCode.toDataURL(note,{errorCorrectionLevel:'M',width:300,margin:4}).then(url=>setQr({note,url})).catch(()=>setStatus('Could not make a QR code. Use Share .txt instead.'));}}>{qr?.note===note?'HIDE QR':'SHOW QR'}</button></div>
     {qr?.note===note && <figure><img src={qr.url} width="300" height="300" alt="QR code containing the note as plain text"/><figcaption>Scan with a reader that supports plain-text QR, then paste the text on the other device. Anyone who scans it can read the note.</figcaption></figure>}
@@ -77,9 +77,9 @@ export function Transfer({note,preview,receiveComplete,undoSync,download}:{note:
     </details>
     <p className="meta">{bytes ? `${bytes.toLocaleString()} bytes · ${estimate} of sound per device before compression, plus pairing and retries. ` : ''}QR supports up to 600 bytes. For long notes, text transfer is faster.</p>
     </>:<>
-    <p className="meta">Camera sync is silent. Point the two cameras at each other's screens, or lay the phones face to face. New lines are added, duplicates skipped, nothing deleted. Sound and other modes are below.</p>
+    <p className="meta">Take Turns is silent: one phone shows, the other scans, then they swap. New lines are added, duplicates skipped, nothing deleted. Wi-Fi needs both devices on the same network.</p>
     {modesRow}
-    <Suspense fallback={<p>Opening camera tools…</p>}>{mode==='wifi'?<LanSync note={note} complete={receiveComplete} undo={undoSync}/>:mode==='colour'?<ColourSync note={note} complete={receiveComplete} undo={undoSync}/>:<CameraSync key={mode} grid={mode==='grid'||mode==='turns'} turns={mode==='turns'} colour={mode==='cqr'} mixed={mode==='mixed'} note={note} complete={receiveComplete} undo={undoSync}/>}</Suspense>
+    <Suspense fallback={<p>Opening camera tools…</p>}>{mode==='wifi'?<LanSync note={note} complete={receiveComplete} undo={undoSync}/>:mode==='colour'?<ColourSync note={note} complete={receiveComplete} undo={undoSync}/>:<CameraSync key={mode} grid={mode==='grid'||mode==='turns'} turns={mode==='turns'} colour={mode==='cqr'} mixed={mode==='mixed'} note={note} meta={meta} complete={receiveComplete} undo={undoSync}/>}</Suspense>
 
     {textAndQr}
     {statusLine}

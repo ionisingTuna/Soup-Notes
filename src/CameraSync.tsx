@@ -77,7 +77,7 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
    const helloBase=turns?`SQ3${role==='first'?'A':'B'}|${id}`:mixed?`SQ1H|${id}`:`SQ2H|${id}|${offer.id}|${offer.expected}|${offer.marker}`;
    const noteCode=verifyCode(note);
    const tickHello=(t:number)=>t%2===0?`${helloBase}|${meta?'z2':'z1'}${noteCode}`:helloBase;
-   let peerZ=false,sameNote=false,proto=0,sendText='';
+   let peerZ=false,sameNote=false,proto=0,sendText='',pairedAt=0;
    const noteLines=note.split('\n').map(l=>l.trim()).filter(Boolean);
    const lineHash=(l:string)=>parseInt(checksum(new TextEncoder().encode(l)),16);
    const summaryMode=!mixed&&!turns&&noteLines.length>0&&noteLines.length<=200;
@@ -98,8 +98,9 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
     // Periodically show a large control QR. Payload slots keep advancing independently.
     const onReceiveTurn=turns&&(role==='second'?incomingText===undefined:peerAck);
     if(sameNote)return;
+    const holding=!!meta&&paired&&!sameNote&&proto<2&&incoming.count===0&&performance.now()-pairedAt<2000;
     const vcode=myVerify&&!verifyDone?`SQ4V|${id}|${peer}|${myVerify}`:'';
-    const control=vcode&&tick%2===0?vcode:!paired||tick%9===0?(mixed?helloBase:tickHello(tick)):ack&&(peerAck||tick%3===0)?ack:grid&&(onReceiveTurn||tick%5===0)?`SQ2P|${id}|${peer}|${incoming.count}|${incoming.firstMissing()}|${incoming.mask()}`:'';
+    const control=vcode&&tick%2===0?vcode:!paired||holding||tick%9===0?(mixed?helloBase:tickHello(tick)):ack&&(peerAck||tick%3===0)?ack:grid&&(onReceiveTurn||tick%5===0)?`SQ2P|${id}|${peer}|${incoming.count}|${incoming.firstMissing()}|${incoming.mask()}`:'';
     tick++;
     const count=control||outgoing.frames.length===1?1:width===4&&outgoing.frames.length>=4?4:width>=2?2:1;
     if(count===1){if(canvas.parentElement)canvas.parentElement.dataset.layout='single';if(control){draw(canvas,control);return;}if(colour&&requested<0){draw(canvas,outgoing.frames[pos++%outgoing.frames.length],outgoing.frames[pos++%outgoing.frames.length]);return;}draw(canvas,outgoing.frames[requested>=0&&tick%2===0?requested:pos++%outgoing.frames.length]);return;}
@@ -133,7 +134,7 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
        sendText=choice.mode==='full'?(proto===2&&meta?meta:choice.note):choice.note;
        if(choice.mode==='delta'||peerZ){const wire=await packSoundNote(sendText,peerZ);if(closed)return;outgoing=visualFrames(wire,id);}
        if(choice.mode==='full'&&summaryMode&&proto<2){outgoing=visualFrames(summaryText(),id);}
-       paired=true;reportAt=performance.now();setStatus(turns?(role==='first'?'Turn 1: showing your note.':'Turn 1: scan the first device.'):(choice.mode==='delta'?'Same device verified. Sending only new lines.':'Paired. Sending a full copy.'));
+       paired=true;pairedAt=performance.now();reportAt=performance.now();setStatus(turns?(role==='first'?'Turn 1: showing your note.':'Turn 1: scan the first device.'):(choice.mode==='delta'?'Same device verified. Sending only new lines.':'Paired. Sending a full copy.'));
       }catch{fail('Could not prepare Camera Sync. Nothing merged.');}
      }else if(paired&&h[1]===peer&&incoming.count===0&&!peerAck){
       const want=h[h.length-2]==='z2'?2:h[h.length-2]==='z1'?1:0;

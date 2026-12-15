@@ -1,8 +1,9 @@
 import SyncBoundary from './SyncBoundary';
 import { clearSoundCheckpoint } from './sound-checkpoint';
-import { compareIncoming } from './merge';
+import { compareIncoming, reconcile, type MetaLine } from './merge';
 import { configureSyncSession, subscribeSync, getSyncState } from './sync-session';
 import { verifyCode } from './sync-verify';
+import { readTombstones, recordTombstones } from './storage';
 import { birthdayAnswer } from './birthdays';
 import release from '../public/release.json';
 import { AiError, describeFailure } from './ai-errors';
@@ -205,9 +206,31 @@ export default function App() {
   const syncedSnapshot=useRef<Line[]|null>(null);
   function undoSync(){if(current.current.note.lines!==syncedSnapshot.current)return false;undo();syncedSnapshot.current=null;return true;}
   useEffect(()=>{configureSyncSession(()=>textOf(current.current.note.lines),receiveCompleteSync);},[]);
+  const syncMeta=()=>{
+    const ts=(l:Line)=>Date.parse(l.touched??l.created??'')||0;
+    const body=current.current.note.lines.map(l=>`T${ts(l).toString(36)}|${plainLine(l)}`);
+    const tombs=readTombstones().filter(t=>!current.current.note.lines.some(l=>plainLine(l)===t.text)).slice(0,200).map(t=>`D${Date.parse(t.ts).toString(36)}|${t.text}`);
+    return [...body,...tombs].join('\n');
+  };
   function receiveCompleteSync(text:string):string {
     try {
-      const local=current.current.note.lines, incoming=parseText(text);
+      const local=current.current.note.lines;
+      if(text.includes('')){
+       const incoming:MetaLine[]=[],tombs:MetaLine[]=[];
+       for(const raw of text.split('\n')){const m=/^([TD])([0-9a-z]+)\|(.*)$/.exec(raw);if(!m)continue;const ts=parseInt(m[2],36);(m[1]==='T'?incoming:tombs).push({text:m[3],ts});}
+       recordTombstones(tombs.map(t=>({text:t.text,ts:new Date(t.ts).toISOString()})));
+       const localTombs=readTombstones().map(t=>({text:t.text,ts:Date.parse(t.ts)||0}));
+       const {added,removed,conflicts}=reconcile(local,incoming,tombs,newLine,localTombs);
+       if(conflicts.length){setPreview({mode:'merge',lines:incoming.map(i=>newLine(i.text))});requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));return 'To-do states disagree. Review before merging. No changes made.';}
+       if(!added.length&&!removed.length)return `Already in sync. No lines changed. Final check code: ${verifyCode(textOf(local))}. The same code on both devices means identical.`;
+       const next=[...local.filter(l=>!removed.includes(l)),...added];
+       if(!commit(next)){setPreview({mode:'merge',lines:incoming.map(i=>newLine(i.text))});return 'Could not save automatically. Review or export before retrying.';}
+       syncedSnapshot.current=current.current.note.lines;setPreview(null);
+       const parts=[added.length?`added ${added.length}`:'',removed.length?`removed ${removed.length}`:''].filter(Boolean).join(', ');
+       const message=`Synced: ${parts}. Undo is available. Final check code: ${verifyCode(textOf(next))}. The same code on both devices means identical.`;
+       setNotice(message);return message;
+      }
+      const incoming=parseText(text);
       const {added,duplicates,conflicts}=compareIncoming(local,incoming);
       if(conflicts.length){setPreview({mode:'merge',lines:incoming});requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));return 'To-do states disagree. Review before merging. No changes made.';}
       if(!added.length)return `Already in sync. No lines changed. Final check code: ${verifyCode(textOf(local))}. The same code on both devices means identical.`;
@@ -389,7 +412,7 @@ export default function App() {
   return (
     <main className={`page text-${size}`} onKeyDown={e=>{ if(!e.altKey || e.ctrlKey || e.metaKey) return; const keys:Record<string,()=>void>={a:()=>backToNotes(true),f:()=>document.querySelector<HTMLInputElement>('[aria-label="Find in note"]')?.focus(),q:()=>openAsk(true),r:rankNote,u:undo,p:()=>window.print(),s:download};if(keys[e.key.toLowerCase()]){e.preventDefault();keys[e.key.toLowerCase()]();}}}>
       <header><div className="header-strip"><span title={`Release ${release.version}`}>V.{release.version.split('.').at(-1)}</span><span>{shell ? 'OFFLINE SHELL READY' : 'BROWSER EDITION'}</span></div><h1>{composer==='ask'?'ASK':'SOUP NOTES'}</h1></header>
-      {composer==='add'&&showSync&&<section className="box" aria-label="Sync"><SyncBoundary><Transfer note={textOf(data.lines)} receiveComplete={receiveCompleteSync} undoSync={undoSync} preview={text=>{previewText(text,'merge');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} download={download}/></SyncBoundary></section>}
+      {composer==='add'&&showSync&&<section className="box" aria-label="Sync"><SyncBoundary><Transfer note={textOf(data.lines)} meta={syncMeta()} receiveComplete={receiveCompleteSync} undoSync={undoSync} preview={text=>{previewText(text,'merge');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} download={download}/></SyncBoundary></section>}
       {newVersion&&<p className="notice" role="status">New version available. <button className="secondary" onClick={()=>location.reload()}>RELOAD APP</button></p>}
       {composer==='add'&&<>
       <section className="box compact" aria-labelledby="capture"><h2 id="capture">CAPTURE</h2>
@@ -410,7 +433,7 @@ export default function App() {
             </form> : <>
               {/(?:https?:\/\/|#[\p{L}\p{N}_-])/u.test(line.text) ? <div className="line-text"><LineContent text={plainLine(line)} tag={tag=>{showAll();setFilter(tag);}}/><button className="secondary inline-edit" onClick={()=>{setRowMenu('');setEditing({id:line.id,text:line.text,date:line.date});}}>EDIT LINE</button></div> : <button className="line-text" title="Edit line" onClick={()=>{setRowMenu('');setEditing({id:line.id,text:line.text,date:line.date});}}>{plainLine(line)}</button>}
               <div className="line-actions small"><button className="secondary edit-quick" aria-label={`Edit line: ${line.text}`} onClick={()=>{setRowMenu('');setEditing({id:line.id,text:line.text,date:line.date});}}>EDIT</button>{isTask(line)&&<button className="secondary" onClick={()=>toggleDone(line)} aria-label={`Toggle to-do: ${line.text}`}>{/^\[[xX]\]\s/.test(line.text)?'REOPEN':/^\[ \]\s/.test(line.text)?'DONE':'TO-DO'}</button>}<button className="secondary row-menu" aria-label={`Actions for: ${line.text}`} aria-expanded={rowMenu===line.id} onClick={()=>setRowMenu(rowMenu===line.id?'':line.id)}>•••</button>{dueOnly&&dueDate(line.text)&&<span>DUE {dueDate(line.text)}</span>}{heatmap && <span title="AI citations and explicit jumps" aria-label={`${line.uses} uses`}>{line.uses ? `${'■'.repeat(Math.min(5,line.uses))} ${line.uses}` : '0 USES'}</span>}</div>
-              {rowMenu===line.id && <div className="row wrap small row-options">{!isTask(line)&&<button className="secondary" onClick={()=>{toggleDone(line);setRowMenu('');}}>MAKE TO-DO</button>}<button className="secondary" aria-label={`Move to top: ${line.text}`} disabled={!!line.pinned} onClick={()=>{moveTop(line);setRowMenu('');}}>MOVE TO TOP</button><button className="secondary" aria-label={`${line.pinned?'Unpin':'Pin'}: ${line.text}`} aria-pressed={!!line.pinned} onClick={()=>{togglePin(line);setRowMenu('');}}>{line.pinned?'UNPIN':'PIN'}</button><button className="secondary" onClick={()=>{setScope(line.id);setRowMenu('');openAsk(true);}}>ASK ABOUT THIS LINE</button><button className="secondary" aria-label={`Delete line: ${line.text}`} onClick={()=>{if(commit(data.lines.filter(l=>l.id!==line.id))){setRowMenu('');setNotice('Line deleted. Undo brings it back.');}}}>DELETE LINE</button></div>}
+              {rowMenu===line.id && <div className="row wrap small row-options">{!isTask(line)&&<button className="secondary" onClick={()=>{toggleDone(line);setRowMenu('');}}>MAKE TO-DO</button>}<button className="secondary" aria-label={`Move to top: ${line.text}`} disabled={!!line.pinned} onClick={()=>{moveTop(line);setRowMenu('');}}>MOVE TO TOP</button><button className="secondary" aria-label={`${line.pinned?'Unpin':'Pin'}: ${line.text}`} aria-pressed={!!line.pinned} onClick={()=>{togglePin(line);setRowMenu('');}}>{line.pinned?'UNPIN':'PIN'}</button><button className="secondary" onClick={()=>{setScope(line.id);setRowMenu('');openAsk(true);}}>ASK ABOUT THIS LINE</button><button className="secondary" aria-label={`Delete line: ${line.text}`} onClick={()=>{if(commit(data.lines.filter(l=>l.id!==line.id))){recordTombstones([{text:plainLine(line),ts:new Date().toISOString()}]);setRowMenu('');setNotice('Line deleted. Undo brings it back.');}}}>DELETE LINE</button></div>}
               {fromAnswer===line.id && <button className="secondary back-answer" onClick={()=>backToAnswer(line.id)}>BACK TO ANSWER</button>}
 
             </>}
