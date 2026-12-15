@@ -112,8 +112,8 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
     if(incomingText===undefined||!peerAck||result)return;
     result=apply(incomingText,'Camera');
     if(self&&remoteId&&(result.startsWith('Synced: added')||result.startsWith('Already in sync')||result==='Sync finished. No incoming lines.')){void createBaseline(self,remoteId,[note,incomingText].filter(Boolean).join('\n')).then(next=>{if(savePair(localStorage,next))setHasPair(true);}).catch(()=>{});}
-    const clean=/^(Synced: added|Already in sync|Sync finished)/.test(result);
-    if(clean)myVerify=verifyCode(`${note}\n${incomingText}`);
+    const clean=/^(Synced:|Already in sync|Sync finished)/.test(result);
+    if(clean)myVerify=/Final check code: ([a-f0-9]{8})/.exec(result)?.[1]??'';
     setStatus(clean?`Both devices verified the transfer. Exchanging final check… ${result}`:`Both devices verified the transfer. Keep cameras pointed for a moment. ${result}`);
     clearTimeout(timeout);
     linger=window.setTimeout(()=>finishMode(result),clean?15000:7000);
@@ -148,7 +148,7 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
     }
     if(!paired)return;
     if(grid&&raw.startsWith(`SQ2P|${peer}|${id}|`)){const fields=raw.split('|'),n=Number(fields[3]),missing=Number(fields[4]);if(Number.isInteger(missing)&&missing>=0&&missing<outgoing.frames.length)requested=missing;else requested=-1;if(Number.isInteger(n)&&n>lastReport&&n<=outgoing.frames.length){lastReport=n;reportAt=performance.now();}return;}
-    if(raw.startsWith(`SQ4V|${peer}|${id}|`)){const code=raw.split('|')[3]||'';if(code&&myVerify){verifyDone=true;clearTimeout(linger);const msg=code===myVerify?`Verified identical: both devices hold the same note. ${result}`:`Warning: notes differ after sync. Nothing was deleted. Compare the final check codes, then Undo and retry if needed. ${result}`;setStatus(msg);linger=window.setTimeout(()=>finishMode(msg),6000);}return;}
+    if(raw.startsWith(`SQ4V|${peer}|${id}|`)){const code=raw.split('|')[3]||'';if(code&&myVerify){verifyDone=true;clearTimeout(linger);const msg=code===myVerify?`Verified identical: both devices hold the same note. ${result}`:`Notes differ after sync. Compare the final check codes. You can undo the last sync if needed. ${result}`;setStatus(msg);linger=window.setTimeout(()=>finishMode(msg),6000);}return;}
     if(raw===`SQ1A|${peer}|${id}|${outgoing.digest}`){peerAck=true;reportAt=performance.now();
      if(summaryMode&&phase===1&&pendingOut){phase=2;peerAck=false;pos=0;outgoing=pendingOut;setStatus('Set check done. Sending the lines the other device lacks…');return;}
      if(turns&&role==='first'&&incomingText===undefined)setStatus('Turn 2: scan the other device.');finish();return;}
@@ -212,6 +212,6 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
     {mixed&&<p className="meta">Sound: {audioInfo||'Opening microphone…'} {audioProgress.send&&audioProgress.receive?` · ${audioProgress.send.n+audioProgress.receive.n}/${audioProgress.send.t+audioProgress.receive.t} chunks`:''}{audioQuality!==undefined?` · ${audioQuality}% first pass`:''}</p>}
     {aim.hint&&<p className="meta" role="status">{aim.hint}</p>}<p className="meta" role="status">{status}{progress.total>0&&<> · {progress.count}/{progress.total} chunks{progress.eta>0?` · About ${progress.eta} sec incoming`:''}</>}</p></div>
   </dialog>
-  {!active&&status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undo()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}
+  {!active&&status&&<p className="notice" role="status">{status}{status.includes('Synced:')&&<> <button className="secondary" onClick={()=>setStatus(undo()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}
  </section>;
 }

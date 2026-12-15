@@ -75,20 +75,20 @@ export default function LanSync({note,meta,complete,undo}:{note:string;meta?:str
   }catch{fail();}
  }
  function connect(channel:RTCDataChannel,pc:RTCPeerConnection){
-  let outgoing=new TextEncoder().encode(note);
+  const encoder=new TextEncoder(),plainBytes=encoder.encode(note),metaBytes=meta===undefined?undefined:encoder.encode(meta);
   const parts:Uint8Array<ArrayBuffer>[]=[];
   let expected=-1,received=0,remote='',remoteDone=false,ack=false,finished=false,peerV=0,opened=false,sent=false;
   channel.binaryType='arraybuffer';
   function fail(msg:string){if(peer.current!==pc)return;clear();setMode('idle');setCode('');setStatus(msg);}
-  function maybeSend(){if(sent||!opened||!peerV)return;sent=true;const payload=peerV===2&&meta?meta:note;outgoing=new TextEncoder().encode(payload);for(let i=0;i<outgoing.length;i+=step)channel.send(outgoing.slice(i,i+step));channel.send('end');}
+  function maybeSend(){if(sent||!opened||!peerV)return;sent=true;const outgoing=peerV===3&&metaBytes?metaBytes:plainBytes;for(let i=0;i<outgoing.length;i+=step)channel.send(outgoing.slice(i,i+step));channel.send('end');}
   function done(){if(finished||!remoteDone||!ack)return;finished=true;clearTimeout(timer.current);setStatus(remote?complete(remote):'Local sync finished. No incoming lines.');}
-  channel.onopen=()=>{if(peer.current!==pc)return;clearTimeout(timer.current);timer.current=window.setTimeout(()=>{if(!finished)fail('Local transfer timed out. No changes made.');},30000);try{setMode('linked');setCode('');endScan();setStatus('Direct connection open. Exchanging notes…');channel.send(JSON.stringify({size:outgoing.length,v:meta?2:1}));opened=true;maybeSend();}catch{fail('Could not send the note. No changes made.');}};
+  channel.onopen=()=>{if(peer.current!==pc)return;clearTimeout(timer.current);timer.current=window.setTimeout(()=>{if(!finished)fail('Local transfer timed out. No changes made.');},30000);try{setMode('linked');setCode('');endScan();setStatus('Direct connection open. Exchanging notes…');channel.send(JSON.stringify({size:plainBytes.length,...(metaBytes&&metaBytes.length<=limit?{v:3,metaSize:metaBytes.length}:{})}));opened=true;maybeSend();}catch{fail('Could not send the note. No changes made.');}};
   channel.onclose=()=>{if(!finished)fail('Local connection closed before confirmation. No changes made.');};
   channel.onerror=()=>{if(!finished)fail('Local transfer failed. No changes made.');};
   channel.onmessage=({data})=>{if(finished||peer.current!==pc)return;try{
    if(data==='ack'){ack=true;done();return;}
    if(data==='end'&&expected>=0&&received===expected&&!remoteDone){const joined=new Uint8Array(received);let at=0;for(const part of parts){joined.set(part,at);at+=part.length;}remote=new TextDecoder('utf-8',{fatal:true}).decode(joined);remoteDone=true;channel.send('ack');done();return;}
-   if(typeof data==='string'&&expected<0){const msg=JSON.parse(data),{size}=msg;if(!Number.isInteger(size)||size<0||size>limit)throw new Error('Invalid size');peerV=msg.v===2&&meta?2:1;expected=peerV===2&&meta?new TextEncoder().encode(meta).length:size;setProgress({n:0,total:expected});maybeSend();return;}
+   if(typeof data==='string'&&expected<0){const {size,v,metaSize}=JSON.parse(data);if(!Number.isInteger(size)||size<0||size>limit)throw new Error('Invalid size');peerV=v===3&&metaBytes&&metaBytes.length<=limit?3:1;expected=peerV===3?metaSize:size;if(!Number.isInteger(expected)||expected<0||expected>limit)throw new Error('Invalid metadata size');setProgress({n:0,total:expected});maybeSend();return;}
    if(data instanceof ArrayBuffer&&expected>=0&&!remoteDone&&data.byteLength>0&&data.byteLength<=step&&received+data.byteLength<=expected){parts.push(new Uint8Array(data));received+=data.byteLength;setProgress({n:received,total:expected});return;}
    throw new Error('Invalid packet');
   }catch{fail('Invalid transfer data. No changes made.');}};
@@ -120,6 +120,6 @@ export default function LanSync({note,meta,complete,undo}:{note:string;meta?:str
  {audioMode&&<div><progress aria-label="Sound pairing progress" max={Math.max(audioProgress.total,1)} value={audioProgress.total?audioProgress.done:undefined}/><button className="secondary" onClick={()=>{stopAudio();setStatus('Sound pairing stopped.');}}>STOP SOUND</button></div>}
  {mode==='linked'&&progress.total>0&&<><progress aria-label="Incoming Wi-Fi transfer" max={progress.total} value={progress.n}/><p className="meta">Received {progress.n}/{progress.total} bytes.</p></>}
  {mode!=='idle'&&<button className="secondary" onClick={()=>{clear();setMode('idle');setCode('');setInput('');setStatus('Connection closed.');}}>CLOSE CONNECTION</button>}
- {status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undo()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}
+ {status&&<p className="notice" role="status">{status}{status.startsWith('Synced:')&&<> <button className="secondary" onClick={()=>setStatus(undo()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}
  </section>;
 }
