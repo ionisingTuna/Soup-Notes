@@ -6,6 +6,7 @@ import {visualFrames,visualId,VisualReceive} from './visual-protocol';
 import {packSoundNote,unpackSoundNote} from './sound-compression';
 import {verifyCode} from './sync-verify';
 import {checksum} from './sound-protocol';
+import {AdaptiveQR,gridSide} from './adaptive-qr';
 import {colourQREncode,drawColourQR} from './colour-qr';
 
 type Props={note:string;meta?:string;complete:(text:string)=>string;undo:()=>boolean;mixed?:boolean;grid?:boolean;turns?:boolean;colour?:boolean};
@@ -14,6 +15,7 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
  const [qrSize,setQrSize]=useState(0);
  const screen=useRef<HTMLDialogElement>(null);
  const video=useRef<HTMLVideoElement>(null), qr=useRef<HTMLCanvasElement>(null);
+ const mosaic=useRef<HTMLDivElement>(null);
  const tiles=useRef<(HTMLCanvasElement|null)[]>([]);
  const [scanInfo,setScanInfo]=useState('');
  const [audioInfo,setAudioInfo]=useState('');
@@ -67,7 +69,7 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
    const view=video.current,canvas=qr.current;
    if(!view||!canvas)throw new Error('Missing camera display');
    view.srcObject=stream;await view.play();
-   const [{qrScanner,qrGridScanner},packed]=await Promise.all([import('./qr-scan'),packSoundNote(note)]);
+   const [{qrScanner,qrGridScanner,adaptiveGridScanner},packed]=await Promise.all([import('./qr-scan'),packSoundNote(note)]);
    if(closed)return;
    const id=visualId();let incoming=new VisualReceive();
    let outgoing=visualFrames(packed,id), remoteId='', selecting=false, paired=false;
@@ -76,7 +78,7 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
    const offer=offerDelta(self,baseline,note,same);
    const helloBase=turns?`SQ3${role==='first'?'A':'B'}|${id}`:mixed?`SQ1H|${id}`:`SQ2H|${id}|${offer.id}|${offer.expected}|${offer.marker}`;
    const noteCode=verifyCode(note);
-   const tickHello=(t:number)=>t%2===0?`${helloBase}|${meta?'z2':'z1'}${noteCode}`:helloBase;
+   const ticks=(t:number)=>t%2===0?`${helloBase}|${meta?'z2':'z1'}${noteCode}`:helloBase;
    let peerZ=false,sameNote=false,proto=0,sendText='',pairedAt=0;
    const noteLines=note.split('\n').map(l=>l.trim()).filter(Boolean);
    const lineHash=(l:string)=>parseInt(checksum(new TextEncoder().encode(l)),16);
@@ -84,7 +86,10 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
    const summaryText=()=>{const hashes=noteLines.map(lineHash).sort((a,b)=>a-b),bytes=new Uint8Array(hashes.length*4);hashes.forEach((h,i)=>{bytes[i*4]=h&255;bytes[i*4+1]=h>>8&255;bytes[i*4+2]=h>>16&255;bytes[i*4+3]=h>>24&255;});return 'SQ2M1:'+btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');};
    let phase=1,pendingOut:typeof outgoing|undefined;const doneDigests=new Set<string>();
    let peer='', peerAck=false, incomingText:string|undefined, incomingDigest='', pos=0, tick=0, firstAt=0, seenAt=0, result='', decoding=false, myVerify='', verifyDone=false;
-   const single=qrScanner(),multiple=grid?qrGridScanner():undefined;let reading=false;
+   const single=qrScanner(),multiple=grid&&!turns?qrGridScanner():undefined,adaptiveRead=turns?adaptiveGridScanner():undefined;let reading=false;
+   const fit=new AdaptiveQR();let remoteLimit=1,peerSide=1,feedback=0,modules=0,peerFrame='',lastQuality='';
+   const viewportLimit=()=>gridSide(canvas.parentElement?.clientWidth??0,modules||61,outgoing.frames.length);
+   const tickHello=(t:number)=>turns?`${helloBase}|z3${noteCode}|${viewportLimit()}`:ticks(t);
    let width:gridSize=grid?4:1,lastReport=0,requested=-1,reportAt=performance.now();
    type gridSize=1|2|4;
    function draw(target:HTMLCanvasElement,raw:string,raw2?:string){
@@ -94,14 +99,28 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
    const show=()=>{
     if(closed)return;
     const ack=incomingDigest&&peer?`SQ1A|${id}|${peer}|${incomingDigest}`:'';
-    if(grid&&paired&&performance.now()-reportAt>8500&&width>1){width=width===4?2:1;reportAt=performance.now();setStatus(`Scanning slowly. Showing ${width} ${width===1?'QR':'QRs'} per frame.`);}
+    if(grid&&!turns&&paired&&performance.now()-reportAt>8500&&width>1){width=width===4?2:1;reportAt=performance.now();setStatus(`Scanning slowly. Showing ${width} ${width===1?'QR':'QRs'} per frame.`);}
     // Periodically show a large control QR. Payload slots keep advancing independently.
     const onReceiveTurn=turns&&(role==='second'?incomingText===undefined:peerAck);
     if(sameNote)return;
     const holding=!!meta&&paired&&!sameNote&&proto<2&&incoming.count===0&&performance.now()-pairedAt<2000;
-    const vcode=myVerify&&!verifyDone?`SQ4V|${id}|${peer}|${myVerify}`:'';
-    const control=vcode&&tick%2===0?vcode:!paired||holding||tick%9===0?(mixed?helloBase:tickHello(tick)):ack&&(peerAck||tick%3===0)?ack:grid&&(onReceiveTurn||tick%5===0)?`SQ2P|${id}|${peer}|${incoming.count}|${incoming.firstMissing()}|${incoming.mask()}`:'';
+    const vcode=myVerify?`SQ4V|${id}|${peer}|${myVerify}`:'';
+    const ask=turns&&paired&&onReceiveTurn&&incomingText===undefined?`SQ5G|${id}|${peer}|${fit.fit(remoteLimit,performance.now())}|${feedback++}`:'';
+    const control=vcode&&tick%2===0?vcode:!paired||holding||tick%11===0?(mixed?helloBase:tickHello(tick)):ack&&(peerAck||tick%3===0)?ack:ask||(!turns&&grid&&tick%5===0?`SQ2P|${id}|${peer}|${incoming.count}|${incoming.firstMissing()}|${incoming.mask()}`:'');
     tick++;
+    const host=mosaic.current;
+    const showSingle=(raw:string)=>{if(canvas.parentElement)canvas.parentElement.dataset.layout='single';if(host)host.hidden=true;draw(canvas,raw);};
+    if(turns){
+     if(control||onReceiveTurn){showSingle(control||tickHello(tick));return;}
+     const side=Math.min(viewportLimit(),peerSide);
+     if(side<2||!host){showSingle(outgoing.frames[pos++%outgoing.frames.length]);return;}
+     if(canvas.parentElement)canvas.parentElement.dataset.layout='adaptive';
+     host.hidden=false;host.style.gridTemplateColumns=`repeat(${side},minmax(0,1fr))`;host.style.gridTemplateRows=`repeat(${side},minmax(0,1fr))`;
+     while(host.childElementCount<side*side)host.append(document.createElement('canvas'));
+     while(host.childElementCount>side*side)host.lastElementChild?.remove();
+     for(const tile of host.children)draw(tile as HTMLCanvasElement,outgoing.frames[pos++%outgoing.frames.length]);
+     return;
+    }
     const count=control||outgoing.frames.length===1?1:width===4&&outgoing.frames.length>=4?4:width>=2?2:1;
     if(count===1){if(canvas.parentElement)canvas.parentElement.dataset.layout='single';if(control){draw(canvas,control);return;}if(colour&&requested<0){draw(canvas,outgoing.frames[pos++%outgoing.frames.length],outgoing.frames[pos++%outgoing.frames.length]);return;}draw(canvas,outgoing.frames[requested>=0&&tick%2===0?requested:pos++%outgoing.frames.length]);return;}
     if(canvas.parentElement)canvas.parentElement.dataset.layout=String(count);
@@ -120,7 +139,30 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
    }
    async function accept(raw:string){
     if(closed)return;
-    const h=turns?new RegExp(`^SQ3${role==='first'?'B':'A'}\\|([a-f0-9]{16})(?:\\|(z[12])([a-f0-9]{8}))?$`).exec(raw):mixed?/^SQ1H\|([a-f0-9]{16})$/.exec(raw):/^SQ2H\|([a-f0-9]{16})\|([a-f0-9]{24})?\|([a-f0-9]{24})?\|([a-f0-9]{64})?(?:\|(z[12])([a-f0-9]{8}))?$/.exec(raw);
+    if(turns){
+     const roleCode=role==='first'?'B':'A';
+     const h3=new RegExp(`^SQ3${roleCode}\\|([a-f0-9]{16})\\|z3[a-f0-9]{8}\\|(\\d{1,3})$`).exec(raw);
+     if(h3&&h3[1]!==id){
+      if(!paired){
+       peer=h3[1];remoteLimit=Math.max(1,Number(h3[2]));
+       try{outgoing=visualFrames(await packSoundNote(meta??note,true),id);modules=Math.max(...outgoing.frames.slice(0,Math.min(outgoing.frames.length,2)).map(frame=>QRCode.create(frame,{errorCorrectionLevel:'M'}).modules.size));}
+       catch{fail('Could not prepare Take Turns. No changes made.');return;}
+       paired=true;proto=3;pairedAt=performance.now();
+       setStatus(role==='first'?'Turn 1: showing your note.':'Turn 1: scan the first device.');
+      }else if(peer===h3[1])remoteLimit=Math.max(1,Number(h3[2]));
+      return;
+     }
+     if(!paired&&raw.startsWith(`SQ3${roleCode}|`)&&!raw.includes('|z3')){
+      setStatus('Update both devices to use Take Turns with deletion sync. No changes made.');return;
+     }
+     if(!paired)return;
+     if(raw.startsWith(`SQ5G|${peer}|${id}|`)){
+      const fields=raw.split('|'),side=Number(fields[3]);
+      if(Number.isSafeInteger(side)&&side>=1)peerSide=Math.min(viewportLimit(),side);
+      return;
+     }
+    }
+    const h=turns?null:mixed?/^SQ1H\|([a-f0-9]{16})$/.exec(raw):/^SQ2H\|([a-f0-9]{16})\|([a-f0-9]{24})?\|([a-f0-9]{24})?\|([a-f0-9]{64})?(?:\|(z[12])([a-f0-9]{8}))?$/.exec(raw);
     if(h){
      if(!paired&&!selecting&&h[1]!==id){
       selecting=true;peer=h[1];remoteId=turns?'':(h[2]??'');
@@ -147,13 +189,14 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
      return;
     }
     if(!paired)return;
-    if(grid&&raw.startsWith(`SQ2P|${peer}|${id}|`)){const fields=raw.split('|'),n=Number(fields[3]),missing=Number(fields[4]);if(Number.isInteger(missing)&&missing>=0&&missing<outgoing.frames.length)requested=missing;else requested=-1;if(Number.isInteger(n)&&n>lastReport&&n<=outgoing.frames.length){lastReport=n;reportAt=performance.now();}return;}
-    if(raw.startsWith(`SQ4V|${peer}|${id}|`)){const code=raw.split('|')[3]||'';if(code&&myVerify){verifyDone=true;clearTimeout(linger);const msg=code===myVerify?`Verified identical: both devices hold the same note. ${result}`:`Notes differ after sync. Compare the final check codes. You can undo the last sync if needed. ${result}`;setStatus(msg);linger=window.setTimeout(()=>finishMode(msg),6000);}return;}
+    if(grid&&!turns&&raw.startsWith(`SQ2P|${peer}|${id}|`)){const fields=raw.split('|'),n=Number(fields[3]),missing=Number(fields[4]);if(Number.isInteger(missing)&&missing>=0&&missing<outgoing.frames.length)requested=missing;else requested=-1;if(Number.isInteger(n)&&n>lastReport&&n<=outgoing.frames.length){lastReport=n;reportAt=performance.now();}return;}
+    if(raw.startsWith(`SQ4V|${peer}|${id}|`)){const code=raw.split('|')[3]||'';if(code&&myVerify&&!verifyDone){verifyDone=true;clearTimeout(linger);const msg=code===myVerify?`Verified identical: both devices hold the same note. ${result}`:`Notes differ after sync. Compare the final check codes. You can undo the last sync if needed. ${result}`;setStatus(msg);linger=window.setTimeout(()=>finishMode(msg),6000);}return;}
     if(raw===`SQ1A|${peer}|${id}|${outgoing.digest}`){peerAck=true;reportAt=performance.now();
      if(summaryMode&&phase===1&&pendingOut){phase=2;peerAck=false;pos=0;outgoing=pendingOut;setStatus('Set check done. Sending the lines the other device lacks…');return;}
      if(turns&&role==='first'&&incomingText===undefined)setStatus('Turn 2: scan the other device.');finish();return;}
     if(decoding||incomingText!==undefined)return;
     if(turns&&role==='first'&&!peerAck)return;
+    if(turns&&proto!==3)return;
     const dm=/^SQ1D\|[a-f\d]{16}\|([a-f\d]{8})\|/.exec(raw);if(dm&&doneDigests.has(dm[1]))return;
     const part=incoming.add(raw,peer);if(!part)return;
     const now=performance.now();if(!firstAt)firstAt=now;seenAt=now;
@@ -184,9 +227,14 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
    };
    scan=window.setInterval(async()=>{
     if(closed||reading||view.readyState<2||!view.videoWidth)return;
-    reading=true;try{const r=multiple?await multiple(view):await single(view).then(x=>({...x,codes:[x.found,x.extra].filter((c):c is string=>!!c)}));if(closed)return;
+    reading=true;try{const scanSide=fit.side;const before=incoming.count;const r=adaptiveRead?await adaptiveRead(view,scanSide):multiple?await multiple(view):await single(view).then(x=>({...x,codes:[x.found,x.extra].filter((c):c is string=>!!c)}));if(closed)return;
      guide(r.codes.length>0,(r as {position?:{x:number;y:number;size:number}}).position);
      for(const code of r.codes)await accept(code);
+     if(turns&&paired&&incomingText===undefined&&r.codes.some(code=>code.startsWith(`SQ1D|${peer}|`))){
+      const signature=r.codes.filter(code=>code.startsWith(`SQ1D|${peer}|`)).sort().join(' ');
+      if(signature!==peerFrame){peerFrame=signature;fit.observe(scanSide,incoming.count-before,r.frame,performance.now(),Math.min(remoteLimit,Math.floor(Math.sqrt(Math.max(1,incoming.total-incoming.count)))));}
+     }
+     if(turns&&fit.side!==1){const detail=`${fit.side*fit.side} QR target · ${r.codes.length} read`;if(lastQuality!==detail){lastQuality=detail;setScanInfo(detail);}}
      if(r.codes.length||r.frame%3===1)setScanInfo(`${r.frame} frames · ${r.method} · ${r.codes.length?r.codes.length+' QR read this frame':'no readable QR yet'}`);
      if(seenAt&&performance.now()-seenAt>2200)setProgress(old=>old.eta?{...old,eta:0}:old);
     }catch{setScanInfo('Camera is open but frames could not be read.');}finally{reading=false;}
@@ -199,13 +247,13 @@ export default function CameraSync({note,meta,complete,undo,mixed=false,grid=fal
   }catch{fail('Could not open the camera. Check site camera permission, or use Sound or .txt.');}
  }
  return <section className="camera-sync" aria-label="Camera sync">
-  <p>{colour?'Colour Boost packs two chunks into each code using coloured squares. The plain black-and-white reading still works, so older versions can scan it at half speed.':turns?'Choose Show First on one device and Scan First on the other. Keep cameras aimed at each other for short receipt and repair codes. Only one device displays note data at a time. The roles switch automatically once the first note verifies.':grid?'Select Camera ×4 on both devices and aim at the whole grid. It falls back to fewer codes when the other device stops making progress. Smaller codes may scan worse on phones.':mixed?'Choose Mixed on both devices. Camera and sound run in parallel; the first complete transfer merges once. Both camera and microphone permissions may be requested.':'On both devices, open Camera Sync and point each camera at the other screen.'} The QR changes in place; the screen does not flash. Anyone nearby who scans or records a transfer could read the note. On current versions, latest edits and deletions win on both devices.</p>
+  <p>{colour?'Colour Boost packs two chunks into each code using coloured squares. The plain black-and-white reading still works, so older versions can scan it at half speed.':turns?'Choose Show First on one device and Scan First on the other. Keep cameras aimed at each other for short receipt and repair codes. Only one device displays note data at a time. The roles switch automatically once the first note verifies. It starts with one code and adds readable codes as the scan improves.':grid?'Select Camera ×4 on both devices and aim at the whole grid. It falls back to fewer codes when the other device stops making progress. Smaller codes may scan worse on phones.':mixed?'Choose Mixed on both devices. Camera and sound run in parallel; the first complete transfer merges once. Both camera and microphone permissions may be requested.':'On both devices, open Camera Sync and point each camera at the other screen.'} The QR changes in place; the screen does not flash. Anyone nearby who scans or records a transfer could read the note. On current versions, latest edits and deletions win on both devices.</p>
   <div className="row wrap">{turns?<><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>void start('first')}>SHOW FIRST</button><button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>void start('second')}>SCAN FIRST</button></>:<button disabled={active||!navigator.mediaDevices?.getUserMedia} onClick={()=>void start()}>{mixed?'START MIXED SYNC':'START CAMERA SYNC'}</button>}<label><input type="checkbox" checked={rear} disabled={active} onChange={e=>setRear(e.target.checked)}/> Try rear camera</label></div>
   {!mixed&&!turns&&hasPair&&<label><input type="checkbox" checked={same} disabled={active} onChange={e=>setSame(e.target.checked)}/> Same device as last time? Try sending only new lines.</label>}
   {!navigator.mediaDevices?.getUserMedia&&<p>Camera access is unavailable here. Use Sound or .txt instead.</p>}
   <dialog ref={screen} className="camera-full" aria-label="Camera Sync full screen" onCancel={e=>{e.preventDefault();run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>
     <div className="camera-full-tools"><button className="secondary" onClick={()=>{run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>{mixed?'STOP SYNC':'STOP CAMERA'}</button><button className="secondary" aria-pressed={torch} onClick={()=>setTorch(t=>{const next=!t;try{const track=streamRef.current?.getVideoTracks()[0] as (MediaStreamTrack&{applyConstraints:(c:object)=>Promise<void>})|undefined;void track?.applyConstraints({advanced:[{torch:next}]}).catch(()=>setStatus('Torch is unavailable on this device.'));}catch{/* optional */}return next;})}>TORCH</button><button className="secondary" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{preview?'HIDE PREVIEW':'SHOW PREVIEW'}</button><button className="secondary" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'LARGER QR':'SMALLER QR'}</button></div>
-    <div className="camera-full-code" ref={codeArea}><div className="camera-qr-size" style={{width:qrSize,height:qrSize}}><canvas ref={qr} aria-label="Outgoing QR code"/>{grid&&[0,1,2,3].map(i=><canvas key={i} ref={el=>{tiles.current[i]=el;}} aria-label={`Outgoing QR tile ${i+1}`}/>)}</div><video className={preview?'camera-visible':'camera-hidden'} muted playsInline autoPlay ref={video} aria-label="Camera preview"/>
+    <div className="camera-full-code" ref={codeArea}><div className="camera-qr-size" style={{width:qrSize,height:qrSize}}><canvas ref={qr} aria-label="Outgoing QR code"/>{turns&&<div ref={mosaic} hidden className="camera-adaptive-grid" aria-label="Adaptive QR grid"/>}{grid&&!turns&&[0,1,2,3].map(i=><canvas key={i} ref={el=>{tiles.current[i]=el;}} aria-label={`Outgoing QR tile ${i+1}`}/>)}</div><video className={preview?'camera-visible':'camera-hidden'} muted playsInline autoPlay ref={video} aria-label="Camera preview"/>
     {preview&&<div className={aim.locked?'camera-aim locked':'camera-aim'} aria-hidden="true"><div className="camera-aim-box"/></div>}</div>
     <div className="camera-full-status"><progress aria-label="Camera sync progress" max={Math.max(progress.total,1)} value={progress.total?progress.count:undefined}/>
     {scanInfo&&<p className="meta">{scanInfo}</p>}

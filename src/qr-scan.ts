@@ -40,3 +40,37 @@ export function qrGridScanner(){
   return {frame,method:'jsQR grid',codes:[...found]};
  };
 }
+
+export function adaptiveGridScanner(){
+ const single=qrScanner(),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+ if(!ctx)throw new Error('Canvas unavailable');
+ const Native=(globalThis as typeof globalThis & {BarcodeDetector?:new(o:{formats:string[]})=>NativeDetector}).BarcodeDetector;
+ let native:NativeDetector|undefined;try{if(Native)native=new Native({formats:['qr_code']});}catch{/* tile fallback */}
+ let frame=0;
+ return async(video:HTMLVideoElement,side:number)=>{
+  frame++;
+  if(side===1){const r=await single(video);return {...r,codes:[r.found,r.extra].filter((c):c is string=>!!c)};}
+  const w=video.videoWidth,h=video.videoHeight,n=Math.min(w,h),found=new Set<string>();
+  // Native detection finds rotated/projected tiles without assuming alignment.
+  if(native)try{
+   const scale=Math.min(1,1500/Math.max(w,h));canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
+   ctx.drawImage(video,0,0,canvas.width,canvas.height);
+   for(const result of await native.detect(canvas))if(result.rawValue)found.add(result.rawValue);
+  }catch{native=undefined;}
+  // The fallback samples centred, square grids at alternating zooms. Large
+  // control QRs remain readable with the original single-code scanner.
+  if(found.size<2){
+   const square=n*(frame%2===0?.84:1),left=(w-square)/2,top=(h-square)/2,tile=square/side;
+   const dim=Math.floor(Math.min(480,tile));
+   if(dim>=36){canvas.width=dim;canvas.height=dim;
+    for(let i=0;i<side*side;i++){
+     ctx.drawImage(video,left+(i%side)*tile,top+Math.floor(i/side)*tile,tile,tile,0,0,dim,dim);
+     const im=ctx.getImageData(0,0,dim,dim),code=jsQR(im.data,dim,dim,{inversionAttempts:'dontInvert'})?.data;
+     if(code)found.add(code);
+    }
+   }
+   if(!found.size||frame%3===0){const r=await single(video);if(r.found)found.add(r.found);}
+  }
+  return {frame,method:`adaptive QR ${side}×${side}`,codes:[...found]};
+ };
+}
