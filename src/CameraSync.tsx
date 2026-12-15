@@ -8,8 +8,8 @@ import {verifyCode} from './sync-verify';
 import {checksum} from './sound-protocol';
 import {colourQREncode,drawColourQR} from './colour-qr';
 
-type Props={note:string;complete:(text:string)=>string;undo:()=>boolean;mixed?:boolean;grid?:boolean;turns?:boolean;colour?:boolean};
-export default function CameraSync({note,complete,undo,mixed=false,grid=false,turns=false,colour=false}:Props){
+type Props={note:string;meta?:string;complete:(text:string)=>string;undo:()=>boolean;mixed?:boolean;grid?:boolean;turns?:boolean;colour?:boolean};
+export default function CameraSync({note,meta,complete,undo,mixed=false,grid=false,turns=false,colour=false}:Props){
  const codeArea=useRef<HTMLDivElement>(null);
  const [qrSize,setQrSize]=useState(0);
  const screen=useRef<HTMLDialogElement>(null);
@@ -76,8 +76,8 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
    const offer=offerDelta(self,baseline,note,same);
    const helloBase=turns?`SQ3${role==='first'?'A':'B'}|${id}`:mixed?`SQ1H|${id}`:`SQ2H|${id}|${offer.id}|${offer.expected}|${offer.marker}`;
    const noteCode=verifyCode(note);
-   const tickHello=(t:number)=>t%2===0?`${helloBase}|z1${noteCode}`:helloBase;
-   let peerZ=false,sameNote=false;
+   const tickHello=(t:number)=>t%2===0?`${helloBase}|${meta?'z2':'z1'}${noteCode}`:helloBase;
+   let peerZ=false,sameNote=false,proto=0,sendText='';
    const noteLines=note.split('\n').map(l=>l.trim()).filter(Boolean);
    const lineHash=(l:string)=>parseInt(checksum(new TextEncoder().encode(l)),16);
    const summaryMode=!mixed&&!turns&&noteLines.length>0&&noteLines.length<=200;
@@ -119,7 +119,7 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
    }
    async function accept(raw:string){
     if(closed)return;
-    const h=turns?new RegExp(`^SQ3${role==='first'?'B':'A'}\\|([a-f0-9]{16})(?:\\|(z1)([a-f0-9]{8}))?$`).exec(raw):mixed?/^SQ1H\|([a-f0-9]{16})$/.exec(raw):/^SQ2H\|([a-f0-9]{16})\|([a-f0-9]{24})?\|([a-f0-9]{24})?\|([a-f0-9]{64})?(?:\|(z1)([a-f0-9]{8}))?$/.exec(raw);
+    const h=turns?new RegExp(`^SQ3${role==='first'?'B':'A'}\\|([a-f0-9]{16})(?:\\|(z[12])([a-f0-9]{8}))?$`).exec(raw):mixed?/^SQ1H\|([a-f0-9]{16})$/.exec(raw):/^SQ2H\|([a-f0-9]{16})\|([a-f0-9]{24})?\|([a-f0-9]{24})?\|([a-f0-9]{64})?(?:\|(z[12])([a-f0-9]{8}))?$/.exec(raw);
     if(h){
      if(!paired&&!selecting&&h[1]!==id){
       selecting=true;peer=h[1];remoteId=turns?'':(h[2]??'');
@@ -129,11 +129,19 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
        sameNote=true;paired=true;setStatus('Already in sync. Nothing to send.');
        setTimeout(()=>{if(!closed)finishMode('Already in sync. No lines changed.');},4000);return;
       }
-      try{peerZ=!mixed&&h[h.length-2]==='z1';
-       if(choice.mode==='delta'||peerZ){const wire=await packSoundNote(choice.note,peerZ);if(closed)return;outgoing=visualFrames(wire,id);}
-       if(choice.mode==='full'&&summaryMode){outgoing=visualFrames(summaryText(),id);}
+      try{proto=!mixed?(h[h.length-2]==='z2'?2:h[h.length-2]==='z1'?1:0):0;peerZ=proto>=1;
+       sendText=choice.mode==='full'?(proto===2&&meta?meta:choice.note):choice.note;
+       if(choice.mode==='delta'||peerZ){const wire=await packSoundNote(sendText,peerZ);if(closed)return;outgoing=visualFrames(wire,id);}
+       if(choice.mode==='full'&&summaryMode&&proto<2){outgoing=visualFrames(summaryText(),id);}
        paired=true;reportAt=performance.now();setStatus(turns?(role==='first'?'Turn 1: showing your note.':'Turn 1: scan the first device.'):(choice.mode==='delta'?'Same device verified. Sending only new lines.':'Paired. Sending a full copy.'));
       }catch{fail('Could not prepare Camera Sync. Nothing merged.');}
+     }else if(paired&&h[1]===peer&&incoming.count===0&&!peerAck){
+      const want=h[h.length-2]==='z2'?2:h[h.length-2]==='z1'?1:0;
+      if(want>proto){proto=want;peerZ=want>=1;
+       const useMeta=want===2&&meta;
+       const nextText=useMeta?meta:sendText;
+       if(nextText!==sendText||useMeta){sendText=nextText;try{const wire=await packSoundNote(sendText,peerZ);if(closed)return;outgoing=visualFrames(wire,id);pos=0;}catch{/* keep previous payload */}}
+      }
      }
      return;
     }
@@ -197,11 +205,11 @@ export default function CameraSync({note,complete,undo,mixed=false,grid=false,tu
   <dialog ref={screen} className="camera-full" aria-label="Camera Sync full screen" onCancel={e=>{e.preventDefault();run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>
     <div className="camera-full-tools"><button className="secondary" onClick={()=>{run.current?.stop();setActive(false);setStatus('Camera stopped.');}}>{mixed?'STOP SYNC':'STOP CAMERA'}</button><button className="secondary" aria-pressed={torch} onClick={()=>setTorch(t=>{const next=!t;try{const track=streamRef.current?.getVideoTracks()[0] as (MediaStreamTrack&{applyConstraints:(c:object)=>Promise<void>})|undefined;void track?.applyConstraints({advanced:[{torch:next}]}).catch(()=>setStatus('Torch is unavailable on this device.'));}catch{/* optional */}return next;})}>TORCH</button><button className="secondary" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{preview?'HIDE PREVIEW':'SHOW PREVIEW'}</button><button className="secondary" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'LARGER QR':'SMALLER QR'}</button></div>
     <div className="camera-full-code" ref={codeArea}><div className="camera-qr-size" style={{width:qrSize,height:qrSize}}><canvas ref={qr} aria-label="Outgoing QR code"/>{grid&&[0,1,2,3].map(i=><canvas key={i} ref={el=>{tiles.current[i]=el;}} aria-label={`Outgoing QR tile ${i+1}`}/>)}</div><video className={preview?'camera-visible':'camera-hidden'} muted playsInline autoPlay ref={video} aria-label="Camera preview"/>
-    {preview&&<div className={aim.locked?'camera-aim locked':'camera-aim'} aria-hidden="true"><div className="camera-aim-box"/>{aim.hint&&<p className="camera-aim-hint">{aim.hint}</p>}</div>}</div>
+    {preview&&<div className={aim.locked?'camera-aim locked':'camera-aim'} aria-hidden="true"><div className="camera-aim-box"/></div>}</div>
     <div className="camera-full-status"><progress aria-label="Camera sync progress" max={Math.max(progress.total,1)} value={progress.total?progress.count:undefined}/>
     {scanInfo&&<p className="meta">{scanInfo}</p>}
     {mixed&&<p className="meta">Sound: {audioInfo||'Opening microphone…'} {audioProgress.send&&audioProgress.receive?` · ${audioProgress.send.n+audioProgress.receive.n}/${audioProgress.send.t+audioProgress.receive.t} chunks`:''}{audioQuality!==undefined?` · ${audioQuality}% first pass`:''}</p>}
-    <p className="meta" role="status">{status}{progress.total>0&&<> · {progress.count}/{progress.total} chunks{progress.eta>0?` · About ${progress.eta} sec incoming`:''}</>}</p></div>
+    {aim.hint&&<p className="meta" role="status">{aim.hint}</p>}<p className="meta" role="status">{status}{progress.total>0&&<> · {progress.count}/{progress.total} chunks{progress.eta>0?` · About ${progress.eta} sec incoming`:''}</>}</p></div>
   </dialog>
   {!active&&status&&<p className="notice" role="status">{status}{status.startsWith('Synced: added')&&<> <button className="secondary" onClick={()=>setStatus(undo()?'Sync merge undone.':'The note changed since sync. Use the note’s Undo controls if needed.')}>UNDO SYNC</button></>}</p>}
  </section>;
