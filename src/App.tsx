@@ -39,6 +39,11 @@ export default function App() {
   const [clock, setClock] = useState(Date.now);
   const [locked,setLocked]=useState(()=>!!localStorage.getItem(sealedKey)&&!lockActive());
   const [pass,setPass]=useState(''),[repeat,setRepeat]=useState(''),[lockError,setLockError]=useState(''),[locking,setLocking]=useState(false);
+  const [unlockPattern,setUnlockPattern]=useState(()=>{
+    const method=setting('soup-lock-method');
+    return locked&&(method==='pattern'||(method!=='text'&&matchMedia('(max-width:849px)').matches));
+  });
+  const lockRequest=useRef(false);
   const [changing,setChanging]=useState(false),[currentPass,setCurrentPass]=useState('');
   const [resetText,setResetText]=useState(''),[showEncryption,setShowEncryption]=useState(false),[patternMode,setPatternMode]=useState(false),[showMore,setShowMore]=useState(false),[learn,setLearn]=useState<number|null>(null),[learnAnswer,setLearnAnswer]=useState(''),[mobileTab,setMobileTab]=useState<'ask'|'todos'|'notes'|'settings'>('todos');
   const [hasPasskey,setHasPasskey]=useState(()=>!!localStorage.getItem(passkeySlot));
@@ -314,6 +319,8 @@ export default function App() {
    catch{setLockError('Could not finish starting over. Try reloading the app.');}
   }
   async function handleLock(byPasskey=false,phrase=pass,confirm=repeat){
+   if(lockRequest.current)return;
+   lockRequest.current=true;
    setLockError('');setLocking(true);
    try{
     if(locked){const raw=localStorage.getItem(sealedKey);if(!raw)throw new Error('Missing note');if(byPasskey)await unlockWithPasskey(raw);else await unlockNote(raw,phrase);finishMigration();}
@@ -324,9 +331,11 @@ export default function App() {
     }
     if(!locked)void navigator.storage?.persist?.().catch(()=>{});
     const opened=readNote();if(opened.error)throw new Error('Unreadable note');
+    if(!byPasskey)setSetting('soup-lock-method',(locked?unlockPattern:patternMode)?'pattern':'text');
+    setPatternMode(false);
     current.current=opened;setData(opened.note);setFailure(false);setLocked(false);setPass('');setRepeat('');setNotice(locked?'':'Note is encrypted in this browser.');
    }catch(e){closeLock();setLockError(locked?(byPasskey?'Passkey could not unlock this note. Use your passphrase.':'Could not unlock. Check your passphrase.'):e instanceof Error&&['Passphrases do not match.','Enter a non-empty passphrase.'].includes(e.message)?e.message:'Could not enable encryption. The previous note was kept.');}
-   finally{setLocking(false);}
+   finally{lockRequest.current=false;setLocking(false);}
   }
   async function addPasskey(){
    setLocking(true);setLockError('');try{const raw=localStorage.getItem(sealedKey);if(!raw)throw new Error();await enrollPasskey(raw);setHasPasskey(true);setNotice('Passkey added on this browser. Keep your passphrase for backups and recovery.');}
@@ -339,6 +348,8 @@ export default function App() {
    try{
     const raw=localStorage.getItem(sealedKey);if(!raw)throw new Error('Missing encrypted note');
     await rotatePassphrase(raw,oldPass,newPass,sealed=>{if(localStorage.getItem(sealedKey)!==raw)throw new Error('Note changed');localStorage.setItem(sealedKey,sealed);});
+    setSetting('soup-lock-method',patternMode?'pattern':'text');
+    setPatternMode(false);
     if(hasPasskey)localStorage.removeItem(passkeySlot);
     setHasPasskey(false);current.current=readNote();setChanging(false);setPass('');setRepeat('');setCurrentPass('');
     setNotice('Passphrase changed on this browser. Existing backups still use their original passphrase.');
@@ -563,31 +574,34 @@ export default function App() {
           </li>)}
         </ol>
   );
+  const drawMode=locked?unlockPattern:patternMode;
   const lockPanel=<section className="box" id="note-lock" aria-label="Note encryption">
    {locked?<h2>Unlock Soup Notes</h2>:<h2>Encrypt your note</h2>}
    <p>{locked?'Unlock the notes on this device.':'Choose a passphrase. This encrypts notes, undo history and deletions in this browser, and lets you download encrypted backups. Keep the passphrase somewhere safe. There is no reset that retains the notes.'}</p>
-   <div className="row wrap small"><button type="button" className="secondary" aria-pressed={patternMode} onClick={()=>{setPatternMode(!patternMode);setPass('');setRepeat('');setLockError('');}}>{patternMode?'USE PASSPHRASE':'USE PATTERN'}</button></div>
-   {patternMode?<><p className="meta">{locked?'Draw your pattern to unlock.':'Draw a pattern twice. Patterns are quick but much easier to guess than a passphrase, and anyone who sees you draw it can open your notes.'}</p>
-    <PatternLock label={locked?'Unlock pattern':'Set pattern'} onDraw={pattern=>{if(locked){setPass(pattern);void handleLock(false,pattern,pattern);}else if(!pass){setPass(pattern);setNotice('Draw the same pattern again to confirm.');}else{setRepeat(pattern);void handleLock(false,pass,pattern);}}}/>
+   {locked&&<details className="lock-recovery" aria-label="Start over">
+    <summary>Forgot passphrase? Start over</summary>
+    <p>{hasPasskey?'Try your passkey first. ':''}Starting over permanently deletes this browser’s note and undo history. Other devices and downloaded backups are unchanged. You can keep an encrypted copy first; opening it still requires the old passphrase.</p>
+    <button type="button" className="secondary" onClick={saveLockedBackup}>KEEP ENCRYPTED COPY</button>
+    <form onSubmit={e=>{e.preventDefault();if(!locking)wipeLockedNote();}}><label>Type DELETE LOCAL NOTE to confirm<input aria-label="Start over confirmation" autoComplete="off" value={resetText} onChange={e=>setResetText(e.target.value)}/></label><button type="submit" disabled={locking||resetText!=='DELETE LOCAL NOTE'}>DELETE LOCAL NOTE</button></form>
+   </details>}
+   <div className="lock-dock">
+   {lockError&&<p role="status">{lockError}</p>}
+   <div className="row wrap small"><button type="button" className="secondary" aria-pressed={drawMode} disabled={locking} onClick={()=>{if(locked)setUnlockPattern(!drawMode);else setPatternMode(!drawMode);setPass('');setRepeat('');setLockError('');}}>{drawMode?'USE PASSPHRASE':'USE PATTERN'}</button>
+    {locked&&hasPasskey&&<button type="button" className="secondary" disabled={locking} onClick={()=>void handleLock(true)}>UNLOCK WITH PASSKEY</button>}
+   </div>
+   {drawMode?<><p className="meta">{locked?'Draw your pattern to unlock.':'Draw a pattern twice. Patterns are quick but much easier to guess than a passphrase, and anyone who sees you draw it can open your notes.'}</p>
+    <PatternLock label={locked?'Unlock pattern':'Set pattern'} onDraw={pattern=>{if(locked){void handleLock(false,pattern,pattern);}else if(!pass){setPass(pattern);setNotice('Draw the same pattern again to confirm.');}else{setRepeat(pattern);void handleLock(false,pass,pattern);}}}/>
     {pass&&!locked&&<p className="meta">Pattern drawn once. Draw it again to confirm.</p>}
    </>:<form onSubmit={e=>{e.preventDefault();void handleLock();}}>
     <label>Passphrase <input type="password" aria-label="Note passphrase" autoComplete={locked?'current-password':'new-password'} value={pass} aria-describedby={locked?undefined:'passphrase-hint'} onChange={e=>setPass(e.target.value)} required/></label>
     {!locked&&<p id="passphrase-hint" className="meta" aria-live="polite">{passphraseHint(pass)} Length is only a guide to how hard it is to guess. The encryption is the same at every length.</p>}
     {!locked&&<label>Repeat passphrase <input type="password" aria-label="Repeat note passphrase" autoComplete="new-password" value={repeat} onChange={e=>setRepeat(e.target.value)} required/></label>}
     <button disabled={locking}>{locked?'UNLOCK':'ENCRYPT NOTE'}</button>
-    {locked&&hasPasskey&&<button type="button" className="secondary" disabled={locking} onClick={()=>void handleLock(true)}>UNLOCK WITH PASSKEY</button>}
-
    </form>}
-   {locked&&<section aria-label="Start over">
-    <h3>Forgot passphrase? Start over</h3>
-    <p>{hasPasskey?'Try your passkey first. ':''}Starting over permanently deletes this browser’s note and undo history. Other devices and downloaded backups are unchanged. You can keep an encrypted copy first; opening it still requires the old passphrase.</p>
-    <button type="button" className="secondary" onClick={saveLockedBackup}>KEEP ENCRYPTED COPY</button>
-    <form onSubmit={e=>{e.preventDefault();wipeLockedNote();}}><label>Type DELETE LOCAL NOTE to confirm<input aria-label="Start over confirmation" autoComplete="off" value={resetText} onChange={e=>setResetText(e.target.value)}/></label><button type="submit" disabled={resetText!=='DELETE LOCAL NOTE'}>DELETE LOCAL NOTE</button></form>
-   </section>}
-   {lockError&&<p role="status">{lockError}</p>}
+   </div>
 
   </section>;
-  if(locked||!lockActive())return <main className="page"><header className="app-header"><div className="app-title"><h1>Soup Notes</h1><span className="app-version">V.{release.version.split('.').at(-1)}</span></div></header>{lockPanel}</main>;
+  if(locked||!lockActive())return <main className={locked?"page lock-page":"page"}><header className="app-header"><div className="app-title"><h1>Soup Notes</h1><span className="app-version">V.{release.version.split('.').at(-1)}</span></div></header>{lockPanel}</main>;
   return (
     <main className={`page text-${size} tab-${mobileTab}`} onKeyDown={e=>{ if(!e.altKey || e.ctrlKey || e.metaKey) return; const keys:Record<string,()=>void>={a:()=>backToNotes(true),f:()=>document.querySelector<HTMLInputElement>('[aria-label="Find in note"]')?.focus(),q:()=>openAsk(true),u:undo,s:download};if(keys[e.key.toLowerCase()]){e.preventDefault();keys[e.key.toLowerCase()]();}}}>
       {notice&&notice!=='Line deleted.'&&<p className="notice app-toast" role="status">{notice}</p>}

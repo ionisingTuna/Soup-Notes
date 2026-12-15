@@ -108,3 +108,14 @@ input,select,textarea{border-radius:12px}
 .app-header{border:0;background:transparent;padding:7px 2px}
 .box{transition:border-color .15s}
 .pattern-dot{border-radius:50%}
+
+/* Keep unlock controls in thumb reach without fixing them over the keyboard. */
+@media (max-width:849px){
+ .lock-page{min-height:100dvh;display:flex;flex-direction:column;padding-bottom:max(10px,env(safe-area-inset-bottom))}
+ .lock-page #note-lock{flex:1;display:flex;flex-direction:column;margin-bottom:0}
+ .lock-dock{margin-top:auto;padding-top:12px}
+ .lock-page .lock-recovery{color:var(--muted);font-size:.84rem}
+ .lock-page .lock-recovery summary{cursor:pointer;min-height:44px;align-content:center}
+ .lock-page .pattern-lock{--lock-dot:clamp(44px,9dvh,64px);grid-template-columns:repeat(3,var(--lock-dot));gap:clamp(8px,1.8dvh,14px);padding:6px 0 0}
+ .lock-page .pattern-dot{width:var(--lock-dot);height:var(--lock-dot);min-height:var(--lock-dot);border-color:var(--muted)}
+}
