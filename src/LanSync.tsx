@@ -87,7 +87,7 @@ export default function LanSync({note,meta,complete,undo}:{note:string;meta?:str
   }catch{if(!signal.aborted&&peer.current===pc)reset('Could not pair. Check your internet connection and pairing code, then try again.');}
  }
  return <section className="camera-sync" aria-label="Local Wi-Fi Sync">
- <p>Use the same Wi-Fi or hotspot. Cloudflare helps the devices pair over the internet. Notes go directly between them.</p>
+ <p>Same Wi-Fi or hotspot. Internet for pairing only. Notes travel directly.</p>
  {mode==='idle'&&<div className="pair-actions"><button onClick={()=>void pair('offer')} disabled={typeof RTCPeerConnection==='undefined'}>START ON THIS DEVICE</button><button className="secondary" onClick={()=>{setMode('answer');setStatus('Enter the code shown on the first device.');}}>JOIN FROM THIS DEVICE</button></div>}
  {mode==='offer'&&code&&<div className="box compact"><p className="meta">PAIRING CODE · EXPIRES IN 4 MINUTES</p><p><output aria-label="Pairing code" style={{overflowWrap:'anywhere'}}>{code}</output></p><button className="secondary" onClick={()=>void navigator.clipboard?.writeText(code).then(()=>setStatus('Pairing code copied.'),()=>setStatus('Select and copy the code above.'))}>COPY CODE</button><p className="meta">Only share it with the device you want to sync.</p></div>}
  {mode==='answer'&&!busy&&<form onSubmit={e=>{e.preventDefault();void pair('answer');}}><label>PAIRING CODE <input aria-label="Pairing code" value={input} onChange={e=>setInput(e.target.value)} autoComplete="off" spellCheck={false} maxLength={36}/></label><button type="submit">CONNECT</button></form>}
