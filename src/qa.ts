@@ -12,7 +12,7 @@ const runtime = [ ['ort/ort-wasm-simd-threaded.mjs',24381], ['ort/ort-wasm-simd-
 const root = () => new URL('../', self.location.href);
 const cacheKey = (model: Model, file:string) => new URL(`offline-model/${model.rev}/${file}`,root()).href;
 export const EXPECTED_DOWNLOAD_BYTES = models.reduce((sum,m)=>sum + [...m.sizes,...m.chunks].reduce<number>((a,b)=>a+b,0),0) + runtime.reduce((sum,r)=>sum+r[1],0);
-const cacheName = 'soup-ai-assets-v3';
+const cacheName = 'soup-ai-assets-v4';
 const downloads = () => [
   ...runtime.map(([path,size]) => ({ key:new URL(path,root()).href,url:new URL(path,root()).href,size, name:path.endsWith('.wasm')?'app WASM runtime':'app runtime module' })),
   ...models.flatMap((model,i) => {
@@ -145,7 +145,7 @@ async function questionAnswer(question:string, lines:Source[], progress?:(status
     const wantsAddress = /\b(address|street address|postal code|zip code)\b/.test(cleanQuestion);
     const addressGiven = /\b(address|postcode|postal code|zip|street|road|avenue|straße|strasse|platz|lane)\b/i.test(context);
     const wantsTime = /^\s*(when|what time|what day)\b/.test(cleanQuestion);
-    const timeGiven = hasCalendarDate(answer) || /\b(?:\d{1,2}[:.]\d{2}|\d{1,2}\s*[ap]m|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|today|tomorrow|next|noon|midnight)\b/i.test(answer);
+    const timeGiven = hasCalendarDate(answer) || /\b(?:\d{1,2}[:.]\d{2}|\d{1,2}\s*[ap]m|Mondays?|Tuesdays?|Wednesdays?|Thursdays?|Fridays?|Saturdays?|Sundays?|today|tomorrow|next|noon|midnight)s?\b/i.test(answer);
     if (sim>=0.35 && r.score>=0.11 && answer && normalized(answer) && (!wantsAddress || addressGiven) && (!wantsTime || timeGiven)) hits.push({source,answer,score:sim*r.score});
   }
     if(progress)progress({kind:'scanning',checked:Math.min(offset+batch.length,lines.length),total:lines.length});

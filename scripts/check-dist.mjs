@@ -13,8 +13,8 @@ for (const name of await readdir(dist,{recursive:true})) {
 const { createHash } = await import('node:crypto');
 const { readFile } = await import('node:fs/promises');
 for (const [id,count,expected] of [
-  ['minilm-751bff3',1,'afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1'],
-  ['qa-distilbert-int8-v1',3,'3bef397055212f96f89789c57fbd24dda360343fde01820c988e0f2d964f2cc9'],
+  ['bge-ea104da',2,'6c9c6101a956d62dfb5e7190c538226c0c5bb9cb27b651234b6df063ee7dbfe4'],
+  ['roberta-6d1aeed',6,'b573474247f705a1d0bd21997e690d8b7f8bc4379066fc11498bcdd08f735b6b'],
 ]) {
   const digest=createHash('sha256');
   for(let i=0;i<count;i++) digest.update(await readFile(new URL(`models/${id}/model_quantized.part${i}`,dist)));

@@ -47,7 +47,7 @@ export default function App() {
   const [duplicate, setDuplicate] = useState<'note'|'todo'|null>(null);
   const [preview, setPreview] = useState<{ mode: 'append' | 'replace' | 'edit' | 'merge'; lines: Line[]; before?:string } | null>(null);
   const [focusId, setFocusId] = useState('');
-  const [heatmap,setHeatmap] = useState(() => setting('soup-heatmap') === 'yes');
+  const [heatmap] = useState(() => setting('soup-heatmap') !== 'no');
   const [staleSeen,setStaleSeen] = useState(() => Number(setting('soup-stale-seen') ?? 0));
   const [staleOnly,setStaleOnly] = useState(false);
   const [filter, setFilter] = useState('');
@@ -55,8 +55,8 @@ export default function App() {
   const [countAnswer,setCountAnswer]=useState('');
   const [tasksOnly, setTasksOnly] = useState(false);
   const [editing, setEditing] = useState<{ id: string; text: string; date?: string } | null>(null);
-  const [size, setSize] = useState(() => setting('soup-text-size') ?? 'normal');
-  const [setup, setSetup] = useState(() => setting('soup-ai-ready-v3') === 'yes');
+  const [size] = useState(() => setting('soup-text-size') ?? 'normal');
+  const [setup, setSetup] = useState(() => setting('soup-ai-ready-v4') === 'yes');
   const [newVersion,setNewVersion]=useState('');
   const [shell, setShell] = useState(() => !!navigator.serviceWorker?.controller);
   const [ai, setAi] = useState<AiStatus>({ kind: 'idle' });
@@ -65,7 +65,6 @@ export default function App() {
   const [scope,setScope]=useState('');
   const [multiple,setMultiple]=useState(false);
   const [selected,setSelected]=useState<string[]>([]);
-  const [answerLog,setAnswerLog]=useState<{q:string;body:string}[]>([]);
   const answerCache=useRef(new Map<string,AnswerResult>());
   const swipe=useRef<{x:number;y:number}|null>(null);
   const resetSignal=useRef<BroadcastChannel|null>(null);
@@ -86,7 +85,7 @@ export default function App() {
     const timer = window.setInterval(() => setClock(Date.now()), 60_000);
     function sync(e: StorageEvent) {
       if(e.key!==key&&e.key!==sealedKey&&e.key!==null)return;
-      if(localStorage.getItem(sealedKey)&&!lockActive()){setLocked(true);setData({lines:[],history:[],updated:null});setAnswer(null);setAnswerLog([]);return;}
+      if(localStorage.getItem(sealedKey)&&!lockActive()){setLocked(true);setData({lines:[],history:[],updated:null});setAnswer(null);return;}
       const next = readNote();
       if(next.error&&localStorage.getItem(sealedKey)){closeLock();setLocked(true);setData({lines:[],history:[],updated:null});return;}
       if(current.current.raw!==next.raw) setNotice('The note changed in another tab. This view has refreshed; try your edit again.');
@@ -282,11 +281,6 @@ export default function App() {
       setRowMenu('');setNotice('Line deleted.');
     }
   }
-  function rankNote() {
-    const sorted = rank(data.lines);
-    if (sorted.every((line,i) => line.id === data.lines[i].id)) { setNotice('Already ordered by use.'); return; }
-    if (commit(sorted)) setNotice('Reordered by use. Undo restores the previous order.');
-  }
   function download(){
    if(!lockActive())return;
    const data=sealNote(textOf(current.current.note.lines),'SOUPTXT1');
@@ -314,6 +308,7 @@ export default function App() {
      if(!pass)throw new Error('Enter a non-empty passphrase.');
      await createLock(pass);migrateNote(current.current.raw);
     }
+    if(!locked)void navigator.storage?.persist?.().catch(()=>{});
     const opened=readNote();if(opened.error)throw new Error('Unreadable note');
     current.current=opened;setData(opened.note);setFailure(false);setLocked(false);setPass('');setRepeat('');setNotice(locked?'':'Note is encrypted in this browser.');
    }catch(e){closeLock();setLockError(locked?(byPasskey?'Passkey could not unlock this note. Use your passphrase.':'Could not unlock. Check your passphrase.'):e instanceof Error&&['Passphrases do not match.','Enter a non-empty passphrase.'].includes(e.message)?e.message:'Could not enable encryption. The previous note was kept.');}
@@ -358,7 +353,7 @@ export default function App() {
       if(born&&(born.kind==='ok'||born.kind==='conflict')){
         setCountAnswer('');setFromAnswer('');
         const result:AnswerResult=born.kind==='ok'?{kind:'ok',answer:born.answer,sources:[born.hits[0].source]}:{kind:'conflict',sources:born.hits.map(h=>h.source)};
-        bump(result.sources.map(s=>s.id));setAnswer(result);setAnswerLog(old=>[{q,body:answerText(result)},...old].slice(0,5));return;
+        bump(result.sources.map(s=>s.id));setAnswer(result);return;
       }
       const found=birthdayFromNote(q);
       if(found){
@@ -366,13 +361,13 @@ export default function App() {
         const first=found[0], conflict=first && found.find(l=>(l.key!==first.key||(l.year!==undefined&&first.year!==undefined&&l.year!==first.year)));
         const result:AnswerResult=!first?{kind:'low'}:conflict?{kind:'conflict',sources:[first.source,conflict.source]}:{kind:'ok',answer:first.answer,sources:[first.source]};
         if(result.kind==='ok'||result.kind==='conflict')bump(result.sources.map(s=>s.id));
-        setAnswer(result);setAnswerLog(old=>[{q,body:answerText(result)},...old].slice(0,5));return;
+        setAnswer(result);return;
       }
       const relation=relationAnswer(q,data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})));
       if(relation&&(relation.kind==='ok'||relation.kind==='conflict')){
         setCountAnswer('');setFromAnswer('');
         const result:AnswerResult=relation.kind==='ok'?{kind:'ok',answer:relation.hits[0].answer,sources:[relation.hits[0].source]}:{kind:'conflict',sources:relation.hits.map(h=>h.source)};
-        bump(result.sources.map(s=>s.id));setAnswer(result);setAnswerLog(old=>[{q,body:answerText(result)},...old].slice(0,5));return;
+        bump(result.sources.map(s=>s.id));setAnswer(result);return;
       }
       const counted=lineCount(q,data.lines.filter(line=>!line.archiveDivider&&(!scope||line.id===scope)).map(line=>line.text));
       if(counted){setAnswer(null);setCountAnswer(counted);return;}
@@ -391,7 +386,7 @@ export default function App() {
       const result = mode==='ask' && answerCache.current.has(cacheKey) ? answerCache.current.get(cacheKey)! : await runAi(status => { if (job.current === id) setAi(status); }, {mode, question: q, lines: lines.map(line => ({id:line.id,text:plainLine(line)}))});
       if (job.current !== id) return;
       setAi({kind:'ready'});
-      if (mode === 'setup') { setSetup(true); setSetting('soup-ai-ready-v3','yes'); }
+      if (mode === 'setup') { setSetup(true); setSetting('soup-ai-ready-v4','yes'); }
       if (started !== version.current) return;
       if (result?.kind === 'suggestions') {setSuggestions(result.questions); if(!result.questions.length) setNotice('No reliable suggested questions found in these lines yet.');}
       else if (result) {
@@ -400,7 +395,6 @@ export default function App() {
         if(mode==='ask'){
           if(answerCache.current.size>=30)answerCache.current.delete(answerCache.current.keys().next().value!);
           answerCache.current.set(cacheKey,result);
-          setAnswerLog(old=>[{q,body:answerText(result)},...old].slice(0,5));
         }
       }
     } catch (error) {
@@ -418,7 +412,7 @@ export default function App() {
   weekStart.setHours(0,0,0,0);
   weekStart.setDate(weekStart.getDate() - (weekStart.getDay()+6)%7);
   const doneThisWeek = data.lines.filter(line=>done(line) && !!line.doneAt && Date.parse(line.doneAt)>=weekStart.getTime()).length;
-  const visible = focusId ? open.filter(line=>line.id===focusId) : data.lines.filter(line => !line.archiveDivider && (!dueOnly || isDueSoon(line.text,clock)) && (!staleOnly || stale(line, clock)) && (!tasksOnly || open.includes(line)) && (!filter.trim() || matches(plainLine(line),filter)));
+  const visible = rank(focusId ? open.filter(line=>line.id===focusId) : data.lines.filter(line => !line.archiveDivider && (!dueOnly || isDueSoon(line.text,clock)) && (!staleOnly || stale(line, clock)) && (!tasksOnly || open.includes(line)) && (!filter.trim() || matches(plainLine(line),filter))));
   const moveTop = (line: Line) => {
     const rest=data.lines.filter(l=>l.id!==line.id);
     const pins=rest.filter(l=>l.pinned);
@@ -449,12 +443,6 @@ export default function App() {
     if(!Number.isFinite(age)) return 'Age unavailable';
     return age<0 ? `Dated ${line.date}` : age===0 ? 'Today' : `${age} day${age===1?'':'s'} old`;
   };
-  function focusTask() {
-    if(focusId) {setFocusId('');return;}
-    if(!open.length) return;
-    const selected=open[Math.floor(Math.random()*open.length)];
-    setTasksOnly(false);setStaleOnly(false);setDueOnly(false);setFilter('');setFocusId(selected.id);
-  }
   function answerText(result:AnswerResult){
     if(result.kind==='ok')return `${result.answer}\n\nSources:\n${result.sources.map(s=>s.text).join('\n')}`;
     if(result.kind==='related')return result.sources.map(s=>s.text).join('\n');
@@ -484,9 +472,10 @@ export default function App() {
   }
   async function reset(){
     cancel();clearSoundCheckpoint();
-    await Promise.all(['soup-ai-assets-v2','soup-ai-assets-v3'].map(name=>caches.delete(name)));
+    await Promise.all(['soup-ai-assets-v2','soup-ai-assets-v3','soup-ai-assets-v4'].map(name=>caches.delete(name)));
     localStorage.removeItem('soup-ai-ready-v2');
     localStorage.removeItem('soup-ai-ready-v3');
+    localStorage.removeItem('soup-ai-ready-v4');
     eraseNote();closeLock();
     resetSignal.current?.postMessage('reset');
     location.reload();
@@ -497,6 +486,7 @@ export default function App() {
   function openAsk(focus=false){requestAnimationFrame(()=>{const el=document.querySelector<HTMLElement>(focus?'[aria-label="Question"]':'#ask');el?.focus({preventScroll:true});el?.scrollIntoView({block:'center'});});}
   function backToNotes(focus=false){requestAnimationFrame(()=>{const el=focus?entryRef.current:document.querySelector<HTMLElement>('#note');el?.focus({preventScroll:true});el?.scrollIntoView({block:'nearest'});});}
   function backToAnswer(id:string){requestAnimationFrame(()=>{const source=document.getElementById(`source-${id}`);source?.focus({preventScroll:true});source?.scrollIntoView({block:'center'});});setFromAnswer('');}
+  const formatBytes=(n:number)=>n<1000?`${n} B`:n<1_000_000?`${(n/1000).toFixed(1)} KB`:`${(n/1_000_000).toFixed(1)} MB`;
   const saveLabel = failure ? 'SAVE UNAVAILABLE' : 'ENCRYPTED ON THIS DEVICE';
   const renderLines=(rows:Line[])=>(
         <ol className="lines">
@@ -507,7 +497,7 @@ export default function App() {
               <div className="row wrap small"><label>DATE <input aria-label="Line date" type="date" value={editing.date ?? ''} onChange={e=>setEditing({...editing,date:e.target.value})}/></label><button aria-label="Save">DONE</button><button type="button" className="secondary" onClick={()=>setEditing(null)}>CANCEL</button></div>
             </form> : <>
               {/(?:https?:\/\/|#[\p{L}\p{N}_-])/u.test(line.text) ? <div className="line-text"><LineContent text={plainLine(line)} tag={tag=>{showAll();setFilter(tag);}}/></div> : <button className="line-text" title="Edit line" onClick={()=>{setRowMenu('');setEditing({id:line.id,text:line.text,date:line.date});}}>{plainLine(line)}</button>}
-              <div className="line-actions small"><button className="secondary edit-quick" aria-label={`Edit line: ${line.text}`} onClick={()=>{setRowMenu('');setEditing({id:line.id,text:line.text,date:line.date});}}>EDIT</button>{isTask(line)&&<button className="secondary" onClick={()=>toggleDone(line)} aria-label={`Toggle to-do: ${line.text}`}>{/^\[[xX]\]\s/.test(line.text)?'REOPEN':/^\[ \]\s/.test(line.text)?'DONE':'TO-DO'}</button>}<button type="button" className="secondary delete-line" aria-label={`Delete line: ${line.text}`} title="Delete line" onClick={()=>deleteLine(line)}><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button><button className="secondary row-menu" aria-label={`Actions for: ${line.text}`} aria-expanded={rowMenu===line.id} onClick={()=>setRowMenu(rowMenu===line.id?'':line.id)}>•••</button>{dueOnly&&dueDate(line.text)&&<span>DUE {dueDate(line.text)}</span>}{heatmap && <span title="AI citations and explicit jumps" aria-label={`${line.uses} uses`}>{line.uses ? `${'■'.repeat(Math.min(5,line.uses))} ${line.uses}` : '0 USES'}</span>}</div>
+              <div className="line-actions small"><button className="secondary edit-quick" aria-label={`Edit line: ${line.text}`} onClick={()=>{setRowMenu('');setEditing({id:line.id,text:line.text,date:line.date});}}>EDIT</button>{isTask(line)&&<button className="secondary" onClick={()=>toggleDone(line)} aria-label={`Toggle to-do: ${line.text}`}>{/^\[[xX]\]\s/.test(line.text)?'REOPEN':/^\[ \]\s/.test(line.text)?'DONE':'TO-DO'}</button>}<button type="button" className="secondary delete-line" aria-label={`Delete line: ${line.text}`} title="Delete line" onClick={()=>deleteLine(line)}><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button><button className="secondary row-menu" aria-label={`Actions for: ${line.text}`} aria-expanded={rowMenu===line.id} onClick={()=>setRowMenu(rowMenu===line.id?'':line.id)}>•••</button>{dueOnly&&dueDate(line.text)&&<span>DUE {dueDate(line.text)}</span>}{heatmap && <span title="AI citations and explicit jumps" className="uses" aria-label={`${line.uses} uses`}>{line.uses ? `${'■'.repeat(Math.min(5,line.uses))} ${line.uses}` : '0 USES'}</span>}</div>
               {rowMenu===line.id && <div className="row wrap small row-options">{!isTask(line)&&<button className="secondary" onClick={()=>{toggleDone(line);setRowMenu('');}}>MAKE TO-DO</button>}<button className="secondary" aria-label={`Move to top: ${line.text}`} disabled={!!line.pinned} onClick={()=>{moveTop(line);setRowMenu('');}}>MOVE TO TOP</button><button className="secondary" aria-label={`${line.pinned?'Unpin':'Pin'}: ${line.text}`} aria-pressed={!!line.pinned} onClick={()=>{togglePin(line);setRowMenu('');}}>{line.pinned?'UNPIN':'PIN'}</button><button className="secondary" onClick={()=>{setScope(line.id);setRowMenu('');openAsk(true);}}>ASK ABOUT THIS LINE</button></div>}
               {fromAnswer===line.id && <button className="secondary back-answer" onClick={()=>backToAnswer(line.id)}>BACK TO ANSWER</button>}
 
@@ -537,8 +527,8 @@ export default function App() {
   </section>;
   if(locked||!lockActive())return <main className="page"><header className="app-header"><div className="app-title"><h1>Soup Notes</h1><span className="app-version">V.{release.version.split('.').at(-1)}</span></div></header>{lockPanel}</main>;
   return (
-    <main className={`page text-${size}`} onKeyDown={e=>{ if(!e.altKey || e.ctrlKey || e.metaKey) return; const keys:Record<string,()=>void>={a:()=>backToNotes(true),f:()=>document.querySelector<HTMLInputElement>('[aria-label="Find in note"]')?.focus(),q:()=>openAsk(true),r:rankNote,u:undo,s:download};if(keys[e.key.toLowerCase()]){e.preventDefault();keys[e.key.toLowerCase()]();}}}>
-      <header className="app-header"><div className="app-title"><h1>Soup Notes</h1><span className="app-version" title={`Release ${release.version}${shell?' · Available offline':''}`}>V.{release.version.split('.').at(-1)}</span></div>
+    <main className={`page text-${size}`} onKeyDown={e=>{ if(!e.altKey || e.ctrlKey || e.metaKey) return; const keys:Record<string,()=>void>={a:()=>backToNotes(true),f:()=>document.querySelector<HTMLInputElement>('[aria-label="Find in note"]')?.focus(),q:()=>openAsk(true),u:undo,s:download};if(keys[e.key.toLowerCase()]){e.preventDefault();keys[e.key.toLowerCase()]();}}}>
+      <header className="app-header"><div className="app-title"><h1>Soup Notes</h1><span className="app-version">{data.lines.filter(l=>!l.archiveDivider).length} {data.lines.filter(l=>!l.archiveDivider).length===1?'note':'notes'} · {formatBytes(new Blob([textOf(data.lines)]).size)}</span><span className="app-version" title={`Release ${release.version}${shell?' · Available offline':''}`}>V.{release.version.split('.').at(-1)}</span></div>
       </header>
       {newVersion&&<p className="notice" role="status">New version available. <button className="secondary" onClick={()=>location.reload()}>RELOAD APP</button></p>}
       <div className="top-controls no-print">
@@ -577,12 +567,11 @@ export default function App() {
           {('sources' in answer) && answer.sources?.map(s=><button key={s.id} id={`source-${s.id}`} className="source-line" onClick={()=>jump(s.id)} aria-label={`Jump to source: ${s.text}`}>{s.text}<small>{sourceAge(s.id)}</small></button>)}
           {(answer.kind==='ok'||answer.kind==='conflict'||answer.kind==='related') && <div className="row wrap small"><button className="secondary" onClick={()=>void copyAnswer()}>COPY ANSWER</button>{answer.kind==='ok' && <button className="secondary" onClick={saveAnswer}>SAVE ANSWER TO NOTE</button>}</div>}
         </div>}
-        {answerLog.length>0 && <section className="answer-log" aria-label="Recent answers on this tab"><h3>RECENT ANSWERS ON THIS TAB</h3>{answerLog.map((item,i)=><div key={`${i}-${item.q}`} className="answer"><strong>{item.q}</strong><p className="log-text">{item.body}</p></div>)}<button className="secondary" onClick={()=>setAnswerLog([])}>DISMISS ANSWER LOG</button></section>}
       </section>
       <section className="box" aria-label="Sync"><SyncBoundary><Transfer note={textOf(data.lines)} meta={syncMeta()} receiveComplete={receiveCompleteSync} undoSync={undoSync} preview={text=>{previewText(text,'merge');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} download={download}/></SyncBoundary></section>
       </div>
-      <section className="box tools-strip" aria-label="Note and backup tools"><section className="more-tools" aria-label="Note tools"><div className="row wrap small"><button className="secondary" aria-pressed={tasksOnly} onClick={()=>{setTasksOnly(!tasksOnly);setFocusId('');}}>OPEN TO-DOS</button><button className="secondary" aria-pressed={dueOnly} onClick={()=>{setDueOnly(!dueOnly);setFocusId('');}}>DUE SOON</button></div>
-        <div className="row wrap small"><button className="secondary" disabled={data.lines.length < 2} onClick={rankNote}>RANK BY USE</button><button className="secondary" disabled={!data.history.length} onClick={undo}>UNDO</button></div>
+      <section className="box tools-strip" aria-label="Note and backup tools"><section className="more-tools" aria-label="Note tools"><div className="row wrap small"></div>
+        <div className="row wrap small"><button className="secondary" disabled={!data.history.length} onClick={undo}>UNDO</button></div>
         {staleLines.length>0 && <p className="meta">{staleLines.length} untouched for 90+ days. {clock-staleSeen>=7*86_400_000 && <strong>WEEKLY REVIEW · </strong>}<button className="secondary" aria-pressed={staleOnly} onClick={()=>{setFilter('');setFocusId('');setTasksOnly(false);setStaleOnly(!staleOnly);const now=Date.now();setStaleSeen(now);setSetting('soup-stale-seen',String(now));}}>{staleOnly?'SHOW ALL':'REVIEW STALE LINES'}</button></p>}
         <div className="row wrap small"><button className="secondary" disabled={!data.lines.length} aria-pressed={multiple} onClick={()=>{setMultiple(!multiple);setSelected([]);}}>{multiple?'EXIT SELECTION':'SELECT LINES'}</button></div>
         </section><section aria-label="Backup and lock">
@@ -605,8 +594,7 @@ export default function App() {
         {backupPending&&<form onSubmit={e=>{e.preventDefault();void restoreBackup();}}><label>Backup passphrase <input type="password" aria-label="Encrypted text passphrase" autoComplete="off" value={pass} onChange={e=>setPass(e.target.value)} required/></label><button disabled={locking}>DECRYPT FOR PREVIEW</button><button type="button" className="secondary" onClick={()=>{setBackupPending('');setPass('');setLockError('');}}>CANCEL</button>{lockError&&<p role="status">{lockError}</p>}</form>}
       {lockError&&!backupPending&&<p role="status">{lockError}</p>}</section>
       <p className="meta">Notes, undo history and deletion history are encrypted in this browser. New backups are encrypted and need their passphrase. Wi-Fi sync encrypts pairing details and sends notes over an encrypted direct connection. Display settings and files already exported as plain text are not passphrase-encrypted.</p>
-      <section aria-label="More tools"><div className="row wrap small"><button className="secondary" disabled={!open.length && !focusId} aria-pressed={!!focusId} onClick={focusTask}>{focusId?'EXIT FOCUS':'FOCUS ONE TO-DO'}</button><button className="secondary" aria-pressed={heatmap} onClick={()=>{setHeatmap(!heatmap);setSetting('soup-heatmap',heatmap?'no':'yes');}}>USE MARKERS</button><button className="secondary" disabled={!data.lines.some(l=>done(l)&&!l.pinned)} onClick={archive}>ARCHIVE DONE</button></div>
-<div className="row wrap small"><label>TEXT SIZE <select aria-label="Text size" value={size} onChange={e=>{setSize(e.target.value);setSetting('soup-text-size',e.target.value);}}><option value="normal">Default</option><option value="large">Large</option><option value="larger">Largest</option></select></label></div>
+      <section aria-label="More tools"><div className="row wrap small"><button className="secondary" disabled={!data.lines.some(l=>done(l)&&!l.pinned)} onClick={archive}>ARCHIVE DONE</button></div>
 <p className="meta">{data.lines.length} total · {doneThisWeek} done this week{data.updated ? ` · ${new Date(data.updated).toLocaleString()}` : ''}</p>
       <NoteTools text={textOf(data.lines)} preview={(text,before)=>{previewText(text,'edit',before);requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}}/>
       <BackupTools text={lockActive()?'':textOf(data.lines)} preview={text=>{previewText(text,'replace');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} reset={reset} canReset={!!(data.lines.length||setup)}/>{offlineLink && <p className="meta">Use your browser's install or add-to-home-screen menu. The installed icon opens in quick capture. Offline use needs the first online visit; AI needs its separate setup.</p>}<p className="meta">Version {release.version}</p></section>
