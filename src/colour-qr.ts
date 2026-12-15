@@ -47,10 +47,10 @@ export function drawColourQR(canvas:HTMLCanvasElement,code:ColourQR):void{
  [[D0,off,off],[D1,canvas.width-off-sw,off],[L0,off,canvas.height-off-sw],[L1,canvas.width-off-sw,canvas.height-off-sw]] as const;
  for(const [col,x,y] of [[D0,off,off],[D1,canvas.width-off-sw,off],[L0,off,canvas.height-off-sw],[L1,canvas.width-off-sw,canvas.height-off-sw]] as const){ctx.fillStyle=`rgb(${col[0]},${col[1]},${col[2]})`;ctx.fillRect(x,y,sw,sw);}
 }
-export function colourQRDecode(canvas:HTMLCanvasElement):string|undefined{
+export function colourQRDecode(canvas:HTMLCanvasElement,decoded?:NonNullable<ReturnType<typeof jsQR>>,image?:ImageData):string|undefined{
  const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)return undefined;
- const img=ctx.getImageData(0,0,canvas.width,canvas.height);
- const read=jsQR(img.data,img.width,img.height);if(!read)return undefined;
+ const img=image??ctx.getImageData(0,0,canvas.width,canvas.height);
+ const read=decoded??jsQR(img.data,img.width,img.height);if(!read)return undefined;
  const n=17+4*read.version,loc=read.location;
  const px=(r:number,c:number)=>{const t=(c)/n,u=(r)/n;const x=loc.topLeftCorner.x+(loc.topRightCorner.x-loc.topLeftCorner.x)*t+(loc.bottomLeftCorner.x-loc.topLeftCorner.x)*u;const y=loc.topLeftCorner.y+(loc.topRightCorner.y-loc.topLeftCorner.y)*t+(loc.bottomLeftCorner.y-loc.topLeftCorner.y)*u;return [Math.round(x),Math.round(y)] as const;};
  const sample=(r:number,c:number)=>{const [x,y]=px(r,c);if(x<0||y<0||x>=img.width-1||y>=img.height-1)return [0,0,0] as const;const at=(y*img.width+x)*4;return [img.data[at],img.data[at+1],img.data[at+2]] as const;};
