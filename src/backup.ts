@@ -7,7 +7,7 @@ async function key(pass:string,salt:Uint8Array<ArrayBuffer>) {
   return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 }
 export async function encryptBackup(note:string,pass:string) {
-  if(pass.length<12) throw new Error('Use at least 12 characters');
+  if(!pass) throw new Error('Enter a non-empty passphrase.');
   const salt=crypto.getRandomValues(new Uint8Array(16)), iv=crypto.getRandomValues(new Uint8Array(12));
   const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(tag)},await key(pass,salt),enc.encode(note));
   return tag+b64(salt)+':'+b64(iv)+':'+b64(new Uint8Array(cipher));

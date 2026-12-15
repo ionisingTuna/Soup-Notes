@@ -1,3 +1,4 @@
+import {passphraseHint} from './passphrase-hint';
 import {personNotes,personQuestion} from './person-notes';
 import {closeLock,createLock,lockActive,openTextBackup,sealNote,unlockNote,enrollPasskey,unlockWithPasskey,passkeySlot} from './note-lock';
 import SyncBoundary from './SyncBoundary';
@@ -295,12 +296,12 @@ export default function App() {
     if(locked){const raw=localStorage.getItem(sealedKey);if(!raw)throw new Error('Missing note');if(byPasskey)await unlockWithPasskey(raw);else await unlockNote(raw,pass);finishMigration();}
     else{
      if(pass!==repeat)throw new Error('Passphrases do not match.');
-     if(pass.length<12)throw new Error('Use at least 12 characters.');
+     if(!pass)throw new Error('Enter a non-empty passphrase.');
      await createLock(pass);migrateNote(current.current.raw);
     }
     const opened=readNote();if(opened.error)throw new Error('Unreadable note');
     current.current=opened;setData(opened.note);setFailure(false);setLocked(false);setPass('');setRepeat('');setNotice(locked?'':'Note is encrypted in this browser.');
-   }catch(e){closeLock();setLockError(locked?(byPasskey?'Passkey could not unlock this note. Use your passphrase.':'Could not unlock. Check your passphrase.'):e instanceof Error&&['Passphrases do not match.','Use at least 12 characters.'].includes(e.message)?e.message:'Could not enable encryption. The previous note was kept.');}
+   }catch(e){closeLock();setLockError(locked?(byPasskey?'Passkey could not unlock this note. Use your passphrase.':'Could not unlock. Check your passphrase.'):e instanceof Error&&['Passphrases do not match.','Enter a non-empty passphrase.'].includes(e.message)?e.message:'Could not enable encryption. The previous note was kept.');}
    finally{setLocking(false);}
   }
   async function addPasskey(){
@@ -477,8 +478,9 @@ export default function App() {
    {locked?<h2>Unlock Soup Notes</h2>:<h2>Encrypt your note</h2>}
    <p>{locked?'Unlock the notes on this device.':'Choose a passphrase. This encrypts notes, undo history and deletions in this browser, and lets you download encrypted backups. Keep the passphrase somewhere safe. There is no reset that retains the notes.'}</p>
    <form onSubmit={e=>{e.preventDefault();void handleLock();}}>
-    <label>Passphrase <input type="password" aria-label="Note passphrase" autoComplete={locked?'current-password':'new-password'} value={pass} maxLength={256} onChange={e=>setPass(e.target.value)} required/></label>
-    {!locked&&<label>Repeat passphrase <input type="password" aria-label="Repeat note passphrase" autoComplete="new-password" value={repeat} maxLength={256} onChange={e=>setRepeat(e.target.value)} required/></label>}
+    <label>Passphrase <input type="password" aria-label="Note passphrase" autoComplete={locked?'current-password':'new-password'} value={pass} aria-describedby={locked?undefined:'passphrase-hint'} onChange={e=>setPass(e.target.value)} required/></label>
+    {!locked&&<p id="passphrase-hint" className="meta" aria-live="polite">{passphraseHint(pass)} Length is only a guide to how hard it is to guess. The encryption is the same at every length.</p>}
+    {!locked&&<label>Repeat passphrase <input type="password" aria-label="Repeat note passphrase" autoComplete="new-password" value={repeat} onChange={e=>setRepeat(e.target.value)} required/></label>}
     <button disabled={locking}>{locked?'UNLOCK':'ENCRYPT NOTE'}</button>
     {locked&&hasPasskey&&<button type="button" className="secondary" disabled={locking} onClick={()=>void handleLock(true)}>UNLOCK WITH PASSKEY</button>}
 

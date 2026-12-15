@@ -19,7 +19,7 @@ const decrypt=(box:ReturnType<typeof unpack>,key:Uint8Array,domain:string)=>dec.
 export function lockActive(){return !!active;}
 export function closeLock(){active?.key.fill(0);active=undefined;}
 export async function createLock(pass:string){
- if(pass.length<12||pass.length>256)throw new Error('Use 12 to 256 characters');
+ if(!pass)throw new Error('Enter a non-empty passphrase.');
  const salt=crypto.getRandomValues(new Uint8Array(16)),key=await derive(pass,salt);closeLock();active={salt,key};
 }
 export async function unlockNote(raw:string,pass:string){
