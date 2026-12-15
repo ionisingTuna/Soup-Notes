@@ -587,7 +587,7 @@ export default function App() {
       <section className="box tools-strip" aria-label="Note and backup tools"><section className="more-tools" aria-label="Note tools"><div className="row wrap small"></div>
         <div className="row wrap small"><button className="secondary" disabled={!data.lines.length} onClick={fixAllGrammar}>FIX GRAMMAR</button></div>
         {staleLines.length>0 && <p className="meta">{staleLines.length} untouched for 90+ days. {clock-staleSeen>=7*86_400_000 && <strong>WEEKLY REVIEW · </strong>}<button className="secondary" aria-pressed={staleOnly} onClick={()=>{setFilter('');setFocusId('');setTasksOnly(false);setStaleOnly(!staleOnly);const now=Date.now();setStaleSeen(now);setSetting('soup-stale-seen',String(now));}}>{staleOnly?'SHOW ALL':'REVIEW STALE LINES'}</button></p>}
-        <div className="row wrap small"><button className="secondary" disabled={!data.lines.length} aria-pressed={multiple} onClick={()=>{setMultiple(!multiple);setSelected([]);}}>{multiple?'EXIT SELECTION':'SELECT LINES'}</button></div>
+
         </section><section aria-label="Backup and lock">
         <div className="row wrap small">
          <button className="secondary" onClick={download}>ENCRYPTED BACKUP</button><button className="secondary" onClick={()=>location.reload()}>LOCK NOTES</button>
