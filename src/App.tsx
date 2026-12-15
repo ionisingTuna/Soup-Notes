@@ -1,3 +1,4 @@
+import {categoryLines} from './categories';
 import {fixGrammar} from './grammar';
 import {passphraseHint} from './passphrase-hint';
 import {personNotes,personQuestion} from './person-notes';
@@ -356,6 +357,12 @@ export default function App() {
         const entries=birthdayEntries(data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})));
         setCountAnswer('');setFromAnswer('');setAnswer(null);setBirthdayList(entries);return;
       }
+      const category=categoryLines(q,data.lines);
+      if(category){
+        setCountAnswer('');setFromAnswer('');
+        const sources=category.map(line=>({id:line.id,text:plainLine(line)}));
+        bump(sources.map(s=>s.id));setAnswer({kind:'related',sources});return;
+      }
       const born=bornAnswer(q,data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})));
       if(born&&(born.kind==='ok'||born.kind==='conflict')){
         setCountAnswer('');setFromAnswer('');
@@ -548,7 +555,7 @@ export default function App() {
       </section>
       <section className="box ask-box" aria-labelledby="ask">
         <h2 id="ask" tabIndex={-1}>ASK YOUR NOTE</h2>
-        <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question…" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question) && !isBirthdayList(question) && !personQuestion(question) && !relationQuery(question) && !bornQuestion(question))}>ASK</button></form>
+        <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question…" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question) && !isBirthdayList(question) && !personQuestion(question) && !relationQuery(question) && !bornQuestion(question) && !categoryLines(question,data.lines))}>ASK</button></form>
         {scope && data.lines.some(line=>line.id===scope) && <div className="row wrap small"><span>Asking about one line.</span><button className="secondary" onClick={()=>setScope('')}>ASK WHOLE NOTE</button></div>}
 
         <div className="row wrap small">{(!setup || ai.kind==='error') && <button onClick={()=>void ask('setup')} disabled={busy}>{ai.kind==='error'?'RETRY SETUP':'SET UP OFFLINE AI'}</button>}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>
@@ -578,7 +585,7 @@ export default function App() {
       <section className="box" aria-label="Sync"><SyncBoundary><Transfer note={textOf(data.lines)} meta={syncMeta()} receiveComplete={receiveCompleteSync} undoSync={undoSync} preview={text=>{previewText(text,'merge');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} download={download}/></SyncBoundary></section>
       </div>
       <section className="box tools-strip" aria-label="Note and backup tools"><section className="more-tools" aria-label="Note tools"><div className="row wrap small"></div>
-        <div className="row wrap small"><button className="secondary" disabled={!data.history.length} onClick={undo}>UNDO</button><button className="secondary" disabled={!data.lines.length} onClick={fixAllGrammar}>FIX GRAMMAR</button></div>
+        <div className="row wrap small"><button className="secondary" disabled={!data.lines.length} onClick={fixAllGrammar}>FIX GRAMMAR</button></div>
         {staleLines.length>0 && <p className="meta">{staleLines.length} untouched for 90+ days. {clock-staleSeen>=7*86_400_000 && <strong>WEEKLY REVIEW · </strong>}<button className="secondary" aria-pressed={staleOnly} onClick={()=>{setFilter('');setFocusId('');setTasksOnly(false);setStaleOnly(!staleOnly);const now=Date.now();setStaleSeen(now);setSetting('soup-stale-seen',String(now));}}>{staleOnly?'SHOW ALL':'REVIEW STALE LINES'}</button></p>}
         <div className="row wrap small"><button className="secondary" disabled={!data.lines.length} aria-pressed={multiple} onClick={()=>{setMultiple(!multiple);setSelected([]);}}>{multiple?'EXIT SELECTION':'SELECT LINES'}</button></div>
         </section><section aria-label="Backup and lock">
