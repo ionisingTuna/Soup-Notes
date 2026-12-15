@@ -77,9 +77,9 @@ export function Transfer({note,meta,preview,receiveComplete,undoSync,download}:{
     </details>
     <p className="meta">{bytes ? `${bytes.toLocaleString()} bytes · ${estimate} of sound per device before compression, plus pairing and retries. ` : ''}QR supports up to 600 bytes. For long notes, text transfer is faster.</p>
     </>:<>
-    <p className="meta">Take Turns is silent: one phone shows, the other scans, then they swap. New lines are added, duplicates skipped, nothing deleted. Wi-Fi needs both devices on the same network.</p>
+    <p className="meta">Take Turns is silent: one phone shows, the other scans, then they swap. On current versions, the latest change wins: edits and deletions sync both ways. Wi-Fi needs both devices on the same network.</p>
     {modesRow}
-    <Suspense fallback={<p>Opening camera tools…</p>}>{mode==='wifi'?<LanSync note={note} complete={receiveComplete} undo={undoSync}/>:mode==='colour'?<ColourSync note={note} complete={receiveComplete} undo={undoSync}/>:<CameraSync key={mode} grid={mode==='grid'||mode==='turns'} turns={mode==='turns'} colour={mode==='cqr'} mixed={mode==='mixed'} note={note} meta={meta} complete={receiveComplete} undo={undoSync}/>}</Suspense>
+    <Suspense fallback={<p>Opening camera tools…</p>}>{mode==='wifi'?<LanSync note={note} meta={meta} complete={receiveComplete} undo={undoSync}/>:mode==='colour'?<ColourSync note={note} complete={receiveComplete} undo={undoSync}/>:<CameraSync key={mode} grid={mode==='grid'||mode==='turns'} turns={mode==='turns'} colour={mode==='cqr'} mixed={mode==='mixed'} note={note} meta={meta} complete={receiveComplete} undo={undoSync}/>}</Suspense>
 
     {textAndQr}
     {statusLine}

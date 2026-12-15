@@ -27,7 +27,7 @@ async function gather(pc:RTCPeerConnection){
  if(pc.iceGatheringState==='complete')return;
  await new Promise<void>(yes=>{const done=()=>{clearTimeout(timer);pc.removeEventListener('icegatheringstatechange',check);yes();};const check=()=>{if(pc.iceGatheringState==='complete')done();};const timer=setTimeout(done,4000);pc.addEventListener('icegatheringstatechange',check);});
 }
-export default function LanSync({note,complete,undo}:{note:string;complete:(note:string)=>string;undo:()=>boolean}){
+export default function LanSync({note,meta,complete,undo}:{note:string;meta?:string;complete:(note:string)=>string;undo:()=>boolean}){
  const peer=useRef<RTCPeerConnection|null>(null),cam=useRef<MediaStream|null>(null),video=useRef<HTMLVideoElement>(null),scan=useRef<number|undefined>(undefined),timer=useRef<number|undefined>(undefined);
  const acoustic=useRef<{stop:()=>void;ready:Promise<void>}|null>(null);
  const [audioMode,setAudioMode]=useState<'play'|'listen'|''>(''),[audioProgress,setAudioProgress]=useState({done:0,total:0});
@@ -75,18 +75,20 @@ export default function LanSync({note,complete,undo}:{note:string;complete:(note
   }catch{fail();}
  }
  function connect(channel:RTCDataChannel,pc:RTCPeerConnection){
-  const outgoing=new TextEncoder().encode(note),parts:Uint8Array<ArrayBuffer>[]=[];
-  let expected=-1,received=0,remote='',remoteDone=false,ack=false,finished=false;
+  let outgoing=new TextEncoder().encode(note);
+  const parts:Uint8Array<ArrayBuffer>[]=[];
+  let expected=-1,received=0,remote='',remoteDone=false,ack=false,finished=false,peerV=0,opened=false,sent=false;
   channel.binaryType='arraybuffer';
   function fail(msg:string){if(peer.current!==pc)return;clear();setMode('idle');setCode('');setStatus(msg);}
+  function maybeSend(){if(sent||!opened||!peerV)return;sent=true;const payload=peerV===2&&meta?meta:note;outgoing=new TextEncoder().encode(payload);for(let i=0;i<outgoing.length;i+=step)channel.send(outgoing.slice(i,i+step));channel.send('end');}
   function done(){if(finished||!remoteDone||!ack)return;finished=true;clearTimeout(timer.current);setStatus(remote?complete(remote):'Local sync finished. No incoming lines.');}
-  channel.onopen=()=>{if(peer.current!==pc)return;clearTimeout(timer.current);timer.current=window.setTimeout(()=>{if(!finished)fail('Local transfer timed out. No changes made.');},30000);try{setMode('linked');setCode('');endScan();setStatus('Direct connection open. Exchanging notes…');channel.send(JSON.stringify({size:outgoing.length}));for(let i=0;i<outgoing.length;i+=step)channel.send(outgoing.slice(i,i+step));channel.send('end');}catch{fail('Could not send the note. No changes made.');}};
+  channel.onopen=()=>{if(peer.current!==pc)return;clearTimeout(timer.current);timer.current=window.setTimeout(()=>{if(!finished)fail('Local transfer timed out. No changes made.');},30000);try{setMode('linked');setCode('');endScan();setStatus('Direct connection open. Exchanging notes…');channel.send(JSON.stringify({size:outgoing.length,v:meta?2:1}));opened=true;maybeSend();}catch{fail('Could not send the note. No changes made.');}};
   channel.onclose=()=>{if(!finished)fail('Local connection closed before confirmation. No changes made.');};
   channel.onerror=()=>{if(!finished)fail('Local transfer failed. No changes made.');};
   channel.onmessage=({data})=>{if(finished||peer.current!==pc)return;try{
    if(data==='ack'){ack=true;done();return;}
    if(data==='end'&&expected>=0&&received===expected&&!remoteDone){const joined=new Uint8Array(received);let at=0;for(const part of parts){joined.set(part,at);at+=part.length;}remote=new TextDecoder('utf-8',{fatal:true}).decode(joined);remoteDone=true;channel.send('ack');done();return;}
-   if(typeof data==='string'&&expected<0){const {size}=JSON.parse(data);if(!Number.isInteger(size)||size<0||size>limit)throw new Error('Invalid size');expected=size;setProgress({n:0,total:size});return;}
+   if(typeof data==='string'&&expected<0){const msg=JSON.parse(data),{size}=msg;if(!Number.isInteger(size)||size<0||size>limit)throw new Error('Invalid size');peerV=msg.v===2&&meta?2:1;expected=peerV===2&&meta?new TextEncoder().encode(meta).length:size;setProgress({n:0,total:expected});maybeSend();return;}
    if(data instanceof ArrayBuffer&&expected>=0&&!remoteDone&&data.byteLength>0&&data.byteLength<=step&&received+data.byteLength<=expected){parts.push(new Uint8Array(data));received+=data.byteLength;setProgress({n:received,total:expected});return;}
    throw new Error('Invalid packet');
   }catch{fail('Invalid transfer data. No changes made.');}};
