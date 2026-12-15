@@ -291,7 +291,7 @@ export default function App() {
       const found=birthdayFromNote(q);
       if(found){
         setCountAnswer('');setFromAnswer('');
-        const first=found[0], conflict=first && found.find(l=>l.answer.toLowerCase()!==first.answer.toLowerCase());
+        const first=found[0], conflict=first && found.find(l=>(l.key!==first.key||(l.year!==undefined&&first.year!==undefined&&l.year!==first.year)));
         const result:AnswerResult=!first?{kind:'low'}:conflict?{kind:'conflict',sources:[first.source,conflict.source]}:{kind:'ok',answer:first.answer,sources:[first.source]};
         if(result.kind==='ok'||result.kind==='conflict')bump(result.sources.map(s=>s.id));
         setAnswer(result);setAnswerLog(old=>[{q,body:answerText(result)},...old].slice(0,5));return;
