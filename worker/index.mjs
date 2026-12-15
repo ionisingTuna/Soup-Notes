@@ -1,4 +1,4 @@
-const pathPattern=/^\/api\/pair\/([0-9a-f]{40})\/(offer|answer)$/;
+const pathPattern=/^\/api\/pair\/([0-9a-f]{40})\/(offer|answer|invite)$/;
 const ttl=4*60_000,maxBody=50_000;
 function response(status,body=null){return new Response(body,{status,headers:{'Cache-Control':'no-store','Content-Type':'text/plain; charset=utf-8','X-Content-Type-Options':'nosniff'}});}
 export default {fetch(request,env){
@@ -19,6 +19,11 @@ export class PairingRoom {
   if(request.method==='PUT'&&!body)return response(400);
   const store=this.ctx.storage;
   return this.ctx.blockConcurrencyWhile(async()=>{
+   if(slot==='invite'){
+    const invite=await store.get('invite');
+    if(request.method==='GET')return invite&&invite.expires>Date.now()?response(200,invite.body):response(404);
+    const deadline=Date.now()+ttl;await store.setAlarm(deadline);await store.put('invite',{expires:deadline,body});return response(204);
+   }
    const existing=await store.get(['expires','offer','answer']);
    const expires=existing.get('expires');
    if(typeof expires==='number'&&expires<=Date.now())return response(410);

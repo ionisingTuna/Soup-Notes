@@ -1,13 +1,15 @@
+import {lockActive,lockedMarker,readSealedNote,sealNote} from './note-lock';
 export type Line = { id: string; text: string; uses: number; date?: string; pinned?: boolean; doneAt?: string; created?: string; touched?: string; sample?: boolean; archiveDivider?: boolean };
 export type Note = { lines: Line[]; history: Line[][]; updated: string | null };
 export const key = 'soup-notes:document:v2';
+export const sealedKey='soup-notes:encrypted:v1';
 export const maxChars = 120_000;
 export const maxLines = 500;
 const isLine = (line: Line): boolean => !!line && typeof line.id==='string' && typeof line.text==='string' && !/[\r\n\u2028\u2029]/u.test(line.text) && Number.isSafeInteger(line.uses) && line.uses>=0;
 export function readNote(): { note: Note; raw: string | null; error: boolean } {
   try {
-    const raw = localStorage.getItem(key);
-    const note: Note = raw === null ? { lines: [], history: [], updated: null } : JSON.parse(raw);
+    const raw = noteRevision();
+    const note: Note = raw === null ? { lines: [], history: [], updated: null } : raw.startsWith('SOUPDOC1:')?JSON.parse(readSealedNote(raw)).note:JSON.parse(raw);
     if (!Array.isArray(note.lines) || !Array.isArray(note.history) || !note.lines.every(isLine) || !note.history.every(snapshot=>Array.isArray(snapshot) && snapshot.every(isLine))) throw new Error('Invalid note');
     return { note, raw, error: false };
   } catch {
@@ -43,10 +45,30 @@ export function changeTick(text: string): string {
 
 export type Tombstone = { text: string; ts: string };
 const tombKey = 'soup-notes:tombstones:v1';
+export function noteRevision(){return localStorage.getItem(sealedKey)??localStorage.getItem(key);}
+export function writeNote(note:Note){
+ if(localStorage.getItem(sealedKey)){
+  if(!lockActive())throw new Error('Note locked');const raw=sealNote(JSON.stringify({note,tombs:readTombstones()}));localStorage.setItem(sealedKey,raw);return raw;
+ }
+ if(localStorage.getItem(key)===lockedMarker)throw new Error('Note locked');
+ const raw=JSON.stringify(note);localStorage.setItem(key,raw);return raw;
+}
+export function migrateNote(expected:string|null){
+ const initial=readNote();
+ if(initial.error||initial.raw!==expected||localStorage.getItem(sealedKey))throw new Error('Note changed');
+ const contents=JSON.stringify({note:initial.note,tombs:readTombstones()});
+ const cipher=sealNote(contents);if(readSealedNote(cipher)!==contents)throw new Error('Could not verify migration');
+ // Keep the old note until the verified encrypted envelope is durably written.
+ localStorage.setItem(sealedKey,cipher);
+ try{localStorage.setItem(key,lockedMarker);}catch(e){localStorage.removeItem(sealedKey);throw e;}
+ for(const k of [tombKey,'soup-sync-last-pair:v1',...Array.from({length:5},(_,i)=>`soup-sound-checkpoint:v${i+1}`)])localStorage.removeItem(k);
+}
+export function eraseNote(){localStorage.removeItem(key);localStorage.removeItem(sealedKey);localStorage.removeItem(tombKey);}
+
 export function readTombstones(): Tombstone[] {
   try {
-    const raw = localStorage.getItem(tombKey);
-    const list: unknown = raw ? JSON.parse(raw) : [];
+    const sealed=localStorage.getItem(sealedKey),raw=localStorage.getItem(tombKey);
+    const list: unknown=sealed?JSON.parse(readSealedNote(sealed)).tombs:raw?JSON.parse(raw):[];
     return Array.isArray(list) ? list.filter((t): t is Tombstone => !!t && typeof (t as Tombstone).text === 'string' && typeof (t as Tombstone).ts === 'string') : [];
   } catch { return []; }
 }
@@ -55,5 +77,8 @@ export function recordTombstones(entries: Tombstone[]) {
   const map = new Map(readTombstones().map(t => [t.text, t.ts]));
   for (const e of entries) map.set(e.text, map.has(e.text) && map.get(e.text)! > e.ts ? map.get(e.text)! : e.ts);
   const pruned = [...map.entries()].sort((a, b) => b[1].localeCompare(a[1])).slice(0, 500);
-  try { localStorage.setItem(tombKey, JSON.stringify(pruned.map(([text, ts]) => ({ text, ts })))); } catch { /* storage full; keep in-memory */ }
+  const tombs=pruned.map(([text,ts])=>({text,ts}));
+  const sealed=localStorage.getItem(sealedKey);
+  if(sealed){const {note}=JSON.parse(readSealedNote(sealed));const raw=sealNote(JSON.stringify({note,tombs}));localStorage.setItem(sealedKey,raw);return raw;}
+  localStorage.setItem(tombKey,JSON.stringify(tombs));return undefined;
 }

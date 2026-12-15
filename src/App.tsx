@@ -1,9 +1,10 @@
+import {closeLock,createLock,lockActive,openTextBackup,sealNote,unlockNote} from './note-lock';
 import SyncBoundary from './SyncBoundary';
 import { clearSoundCheckpoint } from './sound-checkpoint';
 import { compareIncoming, reconcile, type MetaLine } from './merge';
 import { configureSyncSession } from './sync-session';
 import { verifyCode } from './sync-verify';
-import { readTombstones, recordTombstones } from './storage';
+import { readTombstones, recordTombstones, sealedKey, noteRevision, writeNote, migrateNote, eraseNote } from './storage';
 import { birthdayAnswer,birthdayEntries,isBirthdayList } from './birthdays';
 import release from '../public/release.json';
 import { AiError, describeFailure } from './ai-errors';
@@ -28,6 +29,9 @@ const offlineLink = typeof navigator !== 'undefined' && 'serviceWorker' in navig
 
 export default function App() {
   const [clock, setClock] = useState(Date.now);
+  const [locked,setLocked]=useState(()=>!!localStorage.getItem(sealedKey)&&!lockActive());
+  const [lockForm,setLockForm]=useState(false),[pass,setPass]=useState(''),[repeat,setRepeat]=useState(''),[lockError,setLockError]=useState(''),[locking,setLocking]=useState(false);
+  const [backupPending,setBackupPending]=useState('');
   const [initial] = useState(readNote);
   const current = useRef(initial);
   const [data, setData] = useState(initial.note);
@@ -63,7 +67,6 @@ export default function App() {
   const [answer, setAnswer] = useState<AnswerResult | null>(null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [target, setTarget] = useState({id:'', delay:0});
-  const [copied, setCopied] = useState(false);
   const [showMore,setShowMore] = useState(false);
   const [rowMenu,setRowMenu] = useState('');
   const [fromAnswer,setFromAnswer] = useState('');
@@ -77,7 +80,8 @@ export default function App() {
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 60_000);
     function sync(e: StorageEvent) {
-      if (e.key !== key && e.key !== null) return;
+      if(e.key!==key&&e.key!==sealedKey&&e.key!==null)return;
+      if(localStorage.getItem(sealedKey)&&!lockActive()){setLocked(true);setData({lines:[],history:[],updated:null});setAnswer(null);setAnswerLog([]);return;}
       const next = readNote();
       if(current.current.raw!==next.raw) setNotice('The note changed in another tab. This view has refreshed; try your edit again.');
       answerCache.current.clear();
@@ -154,7 +158,7 @@ export default function App() {
   function commit(lines: Line[], kind: 'edit' | 'undo' | 'use' = 'edit') {
     const { note, raw, error } = current.current;
     try {
-      if (error || raw !== localStorage.getItem(key)) throw new Error('Storage changed');
+      if (error || raw !== noteRevision()) throw new Error('Storage changed');
       if (lines.length > maxLines || textOf(lines).length > maxChars) {
         setNotice('This note has reached 500 lines or 120,000 characters. Export a copy before removing anything.');
         return false;
@@ -162,8 +166,7 @@ export default function App() {
       const history = kind === 'undo' ? note.history.slice(0, -1) : kind === 'edit' ? [...note.history, note.lines].slice(-12) : note.history;
       const updated = kind === 'use' ? note.updated : new Date().toISOString();
       const next = { lines, history, updated };
-      const json = JSON.stringify(next);
-      localStorage.setItem(key, json);
+      const json=writeNote(next);
       current.current = {note: next, raw: json, error: false};
       setData(next);
       setFailure(false);
@@ -201,6 +204,10 @@ export default function App() {
     } catch { setNotice('This text is too large. Use no more than 500 lines and 120,000 characters.'); }
   }
 
+  function saveTombstones(entries:Parameters<typeof recordTombstones>[0]){
+   if(current.current.raw!==noteRevision())return;
+   try{const raw=recordTombstones(entries);if(raw)current.current={...current.current,raw};}catch{setNotice('The note was saved, but deletion sync history could not be saved.');}
+  }
   const syncedSnapshot=useRef<Line[]|null>(null);
   function undoSync(){if(current.current.note.lines!==syncedSnapshot.current)return false;undo();syncedSnapshot.current=null;return true;}
   useEffect(()=>{configureSyncSession(()=>textOf(current.current.note.lines),receiveCompleteSync);},[]);
@@ -216,7 +223,7 @@ export default function App() {
       if(text.includes('')){
        const incoming:MetaLine[]=[],tombs:MetaLine[]=[];
        for(const raw of text.split('\n')){const m=/^([TD])([0-9a-z]+)\|(.*)$/.exec(raw);if(!m)continue;const ts=parseInt(m[2],36);(m[1]==='T'?incoming:tombs).push({text:m[3],ts});}
-       recordTombstones(tombs.map(t=>({text:t.text,ts:new Date(t.ts).toISOString()})));
+       saveTombstones(tombs.map(t=>({text:t.text,ts:new Date(t.ts).toISOString()})));
        const localTombs=readTombstones().map(t=>({text:t.text,ts:Date.parse(t.ts)||0}));
        const {added,removed,conflicts}=reconcile(local,incoming,tombs,newLine,localTombs);
        if(conflicts.length){setPreview({mode:'merge',lines:incoming.map(i=>newLine(i.text))});requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));return 'To-do states disagree. Review before merging. No changes made.';}
@@ -256,14 +263,14 @@ export default function App() {
     });
     if (commit(restored, 'undo')) {
       const kept=new Set(restored.map(plainLine));
-      recordTombstones(note.lines.filter(line=>!kept.has(plainLine(line))).map(line=>({text:plainLine(line),ts:now})));
+      saveTombstones(note.lines.filter(line=>!kept.has(plainLine(line))).map(line=>({text:plainLine(line),ts:now})));
       setEditing(null);setNotice('Last note change undone.');
     }
   }
   function deleteLine(line:Line){
     const remaining=current.current.note.lines.filter(l=>l.id!==line.id);
     if(commit(remaining)){
-      if(!remaining.some(l=>plainLine(l)===plainLine(line)))recordTombstones([{text:plainLine(line),ts:new Date().toISOString()}]);
+      if(!remaining.some(l=>plainLine(l)===plainLine(line)))saveTombstones([{text:plainLine(line),ts:new Date().toISOString()}]);
       setRowMenu('');setNotice('Line deleted.');
     }
   }
@@ -272,15 +279,29 @@ export default function App() {
     if (sorted.every((line,i) => line.id === data.lines[i].id)) { setNotice('Already ordered by use.'); return; }
     if (commit(sorted)) setNotice('Reordered by use. Undo restores the previous order.');
   }
-  function download() {
-    const url = URL.createObjectURL(new Blob([textOf(data.lines)], {type:'text/plain;charset=utf-8'}));
-    const a = document.createElement('a');
-    a.href = url; a.download = 'soup-notes.txt'; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  function download(){
+   if(!lockActive()){setLockForm(true);requestAnimationFrame(()=>document.querySelector('#note-lock')?.scrollIntoView({block:'center'}));return;}
+   const data=sealNote(textOf(current.current.note.lines),'SOUPTXT1');
+   const url=URL.createObjectURL(new Blob([data],{type:'text/plain;charset=utf-8'}));
+   const a=document.createElement('a');a.href=url;a.download='soup-notes-encrypted.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
-  async function copy() {
-    try {await navigator.clipboard.writeText(textOf(data.lines)); setCopied(true); setTimeout(() => setCopied(false), 1200);}
-    catch {setNotice('Could not copy. Use Download .txt instead.');}
+  async function handleLock(){
+   setLockError('');setLocking(true);
+   try{
+    if(locked){const raw=localStorage.getItem(sealedKey);if(!raw)throw new Error('Missing note');await unlockNote(raw,pass);}
+    else{
+     if(pass!==repeat)throw new Error('Passphrases do not match.');
+     if(pass.length<12)throw new Error('Use at least 12 characters.');
+     await createLock(pass);migrateNote(current.current.raw);
+    }
+    const opened=readNote();if(opened.error)throw new Error('Unreadable note');
+    current.current=opened;setData(opened.note);setFailure(false);setLocked(false);setLockForm(false);setPass('');setRepeat('');setNotice(locked?'':'Note is encrypted in this browser.');
+   }catch(e){closeLock();setLockError(locked?'Could not unlock. Check your passphrase.':e instanceof Error&&['Passphrases do not match.','Use at least 12 characters.'].includes(e.message)?e.message:'Could not enable encryption. The previous note was kept.');}
+   finally{setLocking(false);}
+  }
+  async function restoreBackup(){
+   setLockError('');setLocking(true);try{const text=await openTextBackup(backupPending,pass);setBackupPending('');setPass('');previewText(text,'merge');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}
+   catch{setLockError('Could not decrypt. Check the backup and its passphrase.');}finally{setLocking(false);}
   }
   function cancel() {
     ++job.current; inFlight.current = false; cancelAi(); setBusy(false); setAi({kind: 'idle'}); setNotice('Stopped. Your note is unchanged.');
@@ -414,7 +435,7 @@ export default function App() {
     await Promise.all(['soup-ai-assets-v2','soup-ai-assets-v3'].map(name=>caches.delete(name)));
     localStorage.removeItem('soup-ai-ready-v2');
     localStorage.removeItem('soup-ai-ready-v3');
-    localStorage.removeItem(key);
+    eraseNote();closeLock();
     resetSignal.current?.postMessage('reset');
     location.reload();
   }
@@ -442,11 +463,23 @@ export default function App() {
           </li>)}
         </ol>
   );
+  const lockPanel=<section className="box" id="note-lock" aria-label="Note encryption">
+   {locked?<h2>Unlock Soup Notes</h2>:<h2>Encrypt your note</h2>}
+   <p>{locked?'Enter your passphrase to open the notes on this device.':'Choose a passphrase. This encrypts notes, undo history and deletions in this browser, and lets you download encrypted backups. Keep the passphrase somewhere safe. There is no reset that retains the notes.'}</p>
+   <form onSubmit={e=>{e.preventDefault();void handleLock();}}>
+    <label>Passphrase <input type="password" aria-label="Note passphrase" autoComplete={locked?'current-password':'new-password'} value={pass} maxLength={256} onChange={e=>setPass(e.target.value)} required/></label>
+    {!locked&&<label>Repeat passphrase <input type="password" aria-label="Repeat note passphrase" autoComplete="new-password" value={repeat} maxLength={256} onChange={e=>setRepeat(e.target.value)} required/></label>}
+    <button disabled={locking}>{locked?'UNLOCK':'ENCRYPT NOTE'}</button>
+    {!locked&&<button type="button" className="secondary" onClick={()=>{setLockForm(false);setPass('');setRepeat('');setLockError('');}}>CANCEL</button>}
+   </form>{lockError&&<p role="status">{lockError}</p>}
+  </section>;
+  if(locked)return <main className="page"><header className="app-header"><div className="app-title"><h1>Soup Notes</h1><span className="app-version">V.{release.version.split('.').at(-1)}</span></div></header>{lockPanel}</main>;
   return (
-    <main className={`page text-${size}`} onKeyDown={e=>{ if(!e.altKey || e.ctrlKey || e.metaKey) return; const keys:Record<string,()=>void>={a:()=>backToNotes(true),f:()=>document.querySelector<HTMLInputElement>('[aria-label="Find in note"]')?.focus(),q:()=>openAsk(true),r:rankNote,u:undo,p:()=>window.print(),s:download};if(keys[e.key.toLowerCase()]){e.preventDefault();keys[e.key.toLowerCase()]();}}}>
+    <main className={`page text-${size}`} onKeyDown={e=>{ if(!e.altKey || e.ctrlKey || e.metaKey) return; const keys:Record<string,()=>void>={a:()=>backToNotes(true),f:()=>document.querySelector<HTMLInputElement>('[aria-label="Find in note"]')?.focus(),q:()=>openAsk(true),r:rankNote,u:undo,s:download};if(keys[e.key.toLowerCase()]){e.preventDefault();keys[e.key.toLowerCase()]();}}}>
       <header className="app-header"><div className="app-title"><h1>Soup Notes</h1><span className="app-version" title={`Release ${release.version}${shell?' · Available offline':''}`}>V.{release.version.split('.').at(-1)}</span></div>
       </header>
       {newVersion&&<p className="notice" role="status">New version available. <button className="secondary" onClick={()=>location.reload()}>RELOAD APP</button></p>}
+      {lockForm&&lockPanel}
       <div className="top-controls no-print">
       <section className="box capture-box" aria-label="Add to your note">
         <form className="capture-row capture-inline" onSubmit={e=>{e.preventDefault();add();}}>
@@ -490,10 +523,16 @@ export default function App() {
         {staleLines.length>0 && <p className="meta">{staleLines.length} untouched for 90+ days. {clock-staleSeen>=7*86_400_000 && <strong>WEEKLY REVIEW · </strong>}<button className="secondary" aria-pressed={staleOnly} onClick={()=>{setFilter('');setFocusId('');setTasksOnly(false);setStaleOnly(!staleOnly);const now=Date.now();setStaleSeen(now);setSetting('soup-stale-seen',String(now));}}>{staleOnly?'SHOW ALL':'REVIEW STALE LINES'}</button></p>}<p className="meta">{data.lines.length} total · {doneThisWeek} done this week{data.updated ? ` · ${new Date(data.updated).toLocaleString()}` : ''}</p>
         <div className="row wrap small"><button className="secondary" disabled={!data.lines.length} aria-pressed={multiple} onClick={()=>{setMultiple(!multiple);setSelected([]);}}>{multiple?'EXIT SELECTION':'SELECT LINES'}</button></div>
         </section></details><details className="more-group"><summary>Backup and share</summary>
-        <div className="row wrap small"><button className="secondary" onClick={download} disabled={!data.lines.length}>DOWNLOAD .TXT</button><button className="secondary" onClick={()=>void copy()} disabled={!data.lines.length}>{copied?'COPIED':'COPY ALL'}</button><button className="secondary" onClick={()=>importRef.current?.click()}>IMPORT .TXT</button><input hidden type="file" ref={importRef} accept="text/plain,.txt" onChange={async e=>{const el=e.currentTarget;const file=el.files?.[0];el.value='';if(!file)return;if(file.size>maxChars*4) return setNotice('This backup is too large.');try{previewText(await file.text(),'merge');}catch{setNotice('Could not read the backup.');}}}/></div></details>
+        <div className="row wrap small">
+         {!lockActive()?<button className="secondary" onClick={()=>{setLockForm(true);requestAnimationFrame(()=>document.querySelector('#note-lock')?.scrollIntoView({block:'center'}));}}>SET PASSPHRASE</button>:<><button className="secondary" onClick={download}>DOWNLOAD ENCRYPTED .TXT</button><button className="secondary" onClick={()=>location.reload()}>LOCK NOTES</button></>}
+         <button className="secondary" onClick={()=>importRef.current?.click()}>IMPORT .TXT</button>
+         <input hidden type="file" ref={importRef} accept="text/plain,.txt" onChange={async e=>{const el=e.currentTarget;const f=el.files?.[0];el.value='';if(!f)return;if(f.size>8000000)return setNotice('This backup is too large.');try{const text=await f.text();if(text.startsWith('SOUPTXT1:')||text.startsWith('SOUPDOC1:')){setPass('');setLockError('');setBackupPending(text);}else previewText(text,'merge');}catch{setNotice('Could not read the backup.');}}}/>
+        </div>
+        {backupPending&&<form onSubmit={e=>{e.preventDefault();void restoreBackup();}}><label>Backup passphrase <input type="password" aria-label="Encrypted text passphrase" autoComplete="off" value={pass} onChange={e=>setPass(e.target.value)} required/></label><button disabled={locking}>DECRYPT FOR PREVIEW</button><button type="button" className="secondary" onClick={()=>{setBackupPending('');setPass('');setLockError('');}}>CANCEL</button>{lockError&&<p role="status">{lockError}</p>}</form>}
+      </details>
       <details className="more-group"><summary>Advanced</summary>
       <NoteTools text={textOf(data.lines)} preview={(text,before)=>{previewText(text,'edit',before);requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}}/>
-      <BackupTools text={textOf(data.lines)} preview={text=>{previewText(text,'replace');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} reset={reset} canReset={!!(data.lines.length||setup)}/><div className="row wrap small"><button className="secondary" onClick={()=>window.print()}>PRINT NOTE</button><details><summary>Keyboard</summary><p>Tab reaches all controls. Alt+A capture, Alt+F find, Alt+Q ask, Alt+R sort, Alt+U undo, Alt+S export, Alt+P print.</p></details></div>{offlineLink && <><button className="secondary" aria-expanded={showHelp} onClick={()=>setShowHelp(!showHelp)}>HOME-SCREEN HELP</button>{showHelp&&<p>Use your browser's install or add-to-home-screen menu. The installed icon opens in quick capture. Offline use needs the first online visit; AI needs its separate setup.</p>}</>}<p className="meta">Version {release.version}</p></details></>}
+      <BackupTools text={lockActive()?'':textOf(data.lines)} preview={text=>{previewText(text,'replace');requestAnimationFrame(()=>document.querySelector('[aria-label="Preview imported lines"]')?.scrollIntoView({block:'center'}));}} reset={reset} canReset={!!(data.lines.length||setup)}/><div className="row wrap small"><details><summary>Keyboard</summary><p>Tab reaches all controls. Alt+A capture, Alt+F find, Alt+Q ask, Alt+R sort, Alt+U undo, Alt+S encrypted export.</p></details></div>{offlineLink && <><button className="secondary" aria-expanded={showHelp} onClick={()=>setShowHelp(!showHelp)}>HOME-SCREEN HELP</button>{showHelp&&<p>Use your browser's install or add-to-home-screen menu. The installed icon opens in quick capture. Offline use needs the first online visit; AI needs its separate setup.</p>}</>}<p className="meta">Version {release.version}</p></details></>}
       </details>
       <section className="box note-box" aria-labelledby="note"><h2 id="note" tabIndex={-1}>YOUR NOTE</h2>
         <div className="row wrap"><input aria-label="Find in note" placeholder="Find a line" value={filter} onChange={e=>{setFilter(e.target.value);setFocusId('');}} autoComplete="off" spellCheck={false}/></div>
@@ -517,7 +556,7 @@ export default function App() {
       </section>
       {notice==='Line deleted.'&&<div className="delete-undo no-print"><span role="status">Line deleted.</span><button type="button" className="secondary" onClick={undo}>UNDO DELETE</button></div>}
       <pre className="print-note">{textOf(data.lines)}</pre>
-      <footer><p>Your note is saved in this browser. Keep a .txt backup.</p></footer>
+      <footer><p>{lockActive()?'Your note is encrypted in this browser. Keep an encrypted backup.':'Your note is not encrypted in this browser yet. Set a passphrase in More.'}</p></footer>
     </main>
   );
 }
