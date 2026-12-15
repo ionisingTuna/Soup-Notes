@@ -330,13 +330,13 @@ export default function App() {
    setLocking(true);setLockError('');try{const raw=localStorage.getItem(sealedKey);if(!raw)throw new Error();await enrollPasskey(raw);setHasPasskey(true);setNotice('Passkey added on this browser. Keep your passphrase for backups and recovery.');}
    catch{setLockError('Passkey encryption could not be enabled. Your passphrase still works.');}finally{setLocking(false);}
   }
-  async function changePassphrase(){
+  async function changePassphrase(oldPass=currentPass,newPass=pass,confirmPass=repeat){
    setLockError('');
-   if(!pass||pass!==repeat){setLockError('Enter and repeat the new passphrase.');return;}
+   if(!newPass||newPass!==confirmPass){setLockError('Enter and repeat the new passphrase.');return;}
    setLocking(true);
    try{
     const raw=localStorage.getItem(sealedKey);if(!raw)throw new Error('Missing encrypted note');
-    await rotatePassphrase(raw,currentPass,pass,next=>{if(localStorage.getItem(sealedKey)!==raw)throw new Error('Note changed');localStorage.setItem(sealedKey,next);});
+    await rotatePassphrase(raw,oldPass,newPass,sealed=>{if(localStorage.getItem(sealedKey)!==raw)throw new Error('Note changed');localStorage.setItem(sealedKey,sealed);});
     if(hasPasskey)localStorage.removeItem(passkeySlot);
     setHasPasskey(false);current.current=readNote();setChanging(false);setPass('');setRepeat('');setCurrentPass('');
     setNotice('Passphrase changed on this browser. Existing backups still use their original passphrase.');
@@ -521,6 +521,28 @@ export default function App() {
   function backToAnswer(id:string){setMobileTab('ask');requestAnimationFrame(()=>{const source=document.getElementById(`source-${id}`);source?.focus({preventScroll:true});source?.scrollIntoView({block:'center'});});setFromAnswer('');}
   const formatBytes=(n:number)=>n<1000?`${n} B`:n<1_000_000?`${(n/1000).toFixed(1)} KB`:`${(n/1_000_000).toFixed(1)} MB`;
   useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),5000);return()=>clearTimeout(t);},[notice]);
+  const precomputeJob=useRef(0);
+  useEffect(()=>{
+   if(!setup||busy||!data.lines.length)return;
+   answerCache.current.clear();
+   const id=++precomputeJob.current;
+   const scoped=()=>data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)}));
+   const t=setTimeout(async()=>{
+    try{
+     const suggestion=await runAi(()=>{},{mode:'suggest',question:'',lines:scoped(),tier:aiTier});
+     if(id!==precomputeJob.current||!suggestion||suggestion.kind!=='suggestions')return;
+     for(const q of suggestion.questions.slice(0,5)){
+      if(id!==precomputeJob.current)return;
+      const key=JSON.stringify(['',q]);
+      if(answerCache.current.has(key))continue;
+      const result=await runAi(()=>{},{mode:'ask',question:q,lines:scoped(),tier:aiTier});
+      if(id!==precomputeJob.current)return;
+      if(result&&result.kind!=='suggestions'){if(answerCache.current.size>=30)answerCache.current.delete(answerCache.current.keys().next().value!);answerCache.current.set(key,result);}
+     }
+    }catch{/* pre-caching is best effort */}
+   },5000);
+   return()=>clearTimeout(t);
+  },[setup,busy,data.updated,aiTier]);
   const saveLabel = failure ? 'SAVE UNAVAILABLE' : 'ENCRYPTED ON THIS DEVICE';
   const renderLines=(rows:Line[])=>(
         <ol className="lines">
@@ -635,10 +657,15 @@ export default function App() {
         {changing&&<form className="pass-change" onSubmit={e=>{e.preventDefault();void changePassphrase();}}>
          <p className="meta">This changes the passphrase on this browser only. Older backups keep their original passphrase.{hasPasskey?' Add your passkey again after changing it.':''}</p>
          <label>Current passphrase <input type="password" aria-label="Current passphrase" autoComplete="current-password" value={currentPass} onChange={e=>setCurrentPass(e.target.value)} required/></label>
+         <div className="row wrap small"><button type="button" className="secondary" aria-pressed={patternMode} onClick={()=>{setPatternMode(!patternMode);setPass('');setRepeat('');}}>{patternMode?'USE TEXT INSTEAD':'USE PATTERN INSTEAD'}</button></div>
+         {patternMode?<><p className="meta">Draw the new pattern twice. Patterns are quicker but easier to guess than words.</p>
+          <PatternLock label="New pattern" onDraw={pattern=>{if(!pass){setPass(pattern);}else{setRepeat(pattern);void changePassphrase(currentPass,pass,pattern);}}}/>
+          {pass&&<p className="meta">Pattern drawn once. Draw it again to confirm.</p>}
+         </>:<>
          <label>New passphrase <input type="password" aria-label="New passphrase" autoComplete="new-password" value={pass} onChange={e=>setPass(e.target.value)} required/></label>
          <p className="meta" aria-live="polite">{passphraseHint(pass)}</p>
          <label>Repeat new passphrase <input type="password" aria-label="Repeat new passphrase" autoComplete="new-password" value={repeat} onChange={e=>setRepeat(e.target.value)} required/></label>
-         <button disabled={locking}>SAVE NEW PASSPHRASE</button>
+         <button disabled={locking}>SAVE NEW PASSPHRASE</button></>}
         </form>}
         {backupPending&&<form onSubmit={e=>{e.preventDefault();void restoreBackup();}}><label>Backup passphrase <input type="password" aria-label="Encrypted text passphrase" autoComplete="off" value={pass} onChange={e=>setPass(e.target.value)} required/></label><button disabled={locking}>DECRYPT FOR PREVIEW</button><button type="button" className="secondary" onClick={()=>{setBackupPending('');setPass('');setLockError('');}}>CANCEL</button>{lockError&&<p role="status">{lockError}</p>}</form>}
       {lockError&&!backupPending&&<p role="status">{lockError}</p>}</section>

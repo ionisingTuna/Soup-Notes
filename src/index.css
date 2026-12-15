@@ -82,7 +82,7 @@ input,select,textarea{border-width:1px;border-color:var(--line);border-radius:10
 .mobile-tabs{border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -2px 10px #17171410}
 .answer,.notice{border-radius:10px}
 h2,h3{letter-spacing:.01em}
-.app-toast{position:fixed;z-index:7;inset:auto 10px 10px;max-width:620px;margin:auto;box-shadow:0 2px 8px #0002}
+.app-toast{position:fixed;z-index:7;inset:auto 10px 10px;max-width:620px;margin:auto;box-shadow:0 2px 8px #0002;pointer-events:none}
 @media(max-width:849px){.app-toast{inset:auto 10px calc(138px + env(safe-area-inset-bottom))}}
 @media(max-width:849px){
  .capture-box{position:fixed;bottom:calc(64px + env(safe-area-inset-bottom));left:10px;right:10px;z-index:6;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 10px #17171414;margin:0;padding:8px}
@@ -96,3 +96,11 @@ h2,h3{letter-spacing:.01em}
 .line-groups section+section{margin-top:14px}
 .ask-box>*:last-child,.note-box>*:last-child{margin-bottom:0}
 @media(max-width:480px){.box{padding:14px}}
+/* Modern typography and motion */
+:root{font-family:system-ui,-apple-system,'Segoe UI',sans-serif}
+.line-text,.source-line{font-weight:500}
+button{border-radius:999px;font-weight:600;transition:background .15s,color .15s,border-color .15s}
+input,select,textarea{border-radius:12px}
+.app-header{border:0;background:transparent;padding:7px 2px}
+.box{transition:border-color .15s}
+.pattern-dot{border-radius:50%}

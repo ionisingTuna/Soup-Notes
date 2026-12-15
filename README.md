@@ -45,3 +45,7 @@ npm run test:sound
 The tests populate synthetic notes only. The smoke test uses real pinned downloads, setup retry/cancel, exact source answers, conflict and unknown cases, export/restore, and a cold offline tab. `SOUP_SCREENSHOTS` optionally sets an output directory. The sound test sends synthetic UTF-8 note text through Chromium's fake microphone offline and checks local playback. Neither test verifies a physical Android device, iPhone/Safari, iOS installation, OS share sheet behavior, real acoustic performance, or low-memory phones. Deploy on HTTPS at a stable address and test those before a mobile-ready release. A phone can add and edit a note without running the AI.
 
 In Sync, exchange directions one at a time. Each device reviews and appends incoming lines without deleting anything. Exact duplicates are skipped and conflicting task states are both kept.
+
+### Fast release checks
+
+Build with `npm run build` (keeps type, static size and model-integrity checks). With the built app served locally, `npm run test:quick` checks startup, capture, citations and Sync navigation. Run the relevant transport test for protocol changes and run the full `npm test` after push. Do not run more than two browser jobs concurrently on a small runner. `npm run verify:live` confirms the production release marker, exact root bundle, and JavaScript asset in one request batch; a deployment is not confirmed until it passes.
