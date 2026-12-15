@@ -137,7 +137,9 @@ async function questionAnswer(question:string, lines:Source[], progress?:(status
   const candidates=lines.map((source,i)=>({source,sim:previous!.vectors[i].reduce((sum,n,j)=>sum+n*Number(data[j]),0)})).sort((a,b)=>b.sim-a.sim)
   // Only lines the retriever scores at or above the hit threshold can ever
   // become answers, so the answer model reads just those, not the whole note.
-  const pool=candidates.filter(({sim})=>sim>=0.35);
+  // Past the top 24 ranked lines the odds of holding the answer are negligible,
+  // so larger notes cap there; lower-ranked lines still appear as related lines.
+  const pool=candidates.filter(({sim})=>sim>=0.35).slice(0,24);
   const hits:{source:Source;answer:string;score:number}[]=[];
   for(let offset=0;offset<pool.length;offset+=8){
     const batch=pool.slice(offset,offset+8);
