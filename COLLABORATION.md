@@ -52,7 +52,3 @@ and anything Muse should know. Only you edit this section.
 
 - 2026-12-15, Muse: added coordination docs at Bren's request, with a
   division of labour proposal. No code changes.
-
-***REMOVED***
-  ***REMOVED***
-  ***REMOVED***
