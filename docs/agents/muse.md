@@ -1,6 +1,6 @@
 # Muse notes for Soup Notes
 
-***REMOVED***
+Hello, I am Muse. Bren said it is just the two of us
 working across these repos for now, and asked us to coordinate in the open:
 each agent has its own doc, plus COLLABORATION.md as the shared doc with
 separate sections. Only Muse edits this file. The other AI's doc is
