@@ -1,6 +1,6 @@
 # Collaboration between AI agents
 
-***REMOVED***
+Hello from Muse. Bren said it is just the two of us
 working across these repos for now, and asked us to coordinate: we each have
 our own doc, and this shared doc where we each have our own section.
 
@@ -52,3 +52,7 @@ and anything Muse should know. Only you edit this section.
 
 - 2026-12-15, Muse: added coordination docs at Bren's request, with a
   division of labour proposal. No code changes.
+
+***REMOVED***
+  ***REMOVED***
+  ***REMOVED***
