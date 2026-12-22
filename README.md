@@ -2,6 +2,12 @@
 
 One note. One line per fact, note, or to-do. This is a brutalist, local-first web app: no sign-in, cloud AI, analytics, or server database.
 
+## What this proves
+
+![Soup Notes interface](docs/screenshot.png)
+
+Local-first product engineering: offline storage, encrypted export, sound transfer and on-device AI, with no account or server database.
+
 ## Use it
 
 - Add a line with Enter. Click an existing line to edit, date, or delete it. Search and the open to-do and focus views filter the same note. A multiline paste opens a preview. A duplicate needs an extra click. One long line can wrap on screen without becoming multiple entries.
