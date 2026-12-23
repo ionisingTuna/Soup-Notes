@@ -55,3 +55,25 @@ In Sync, exchange directions one at a time. Each device reviews and appends inco
 ### Fast release checks
 
 Build with `npm run build` (keeps type, static size and model-integrity checks). With the built app served locally, `npm run test:quick` checks startup, capture, citations and Sync navigation. Run the relevant transport test for protocol changes and run the full `npm test` after push. Do not run more than two browser jobs concurrently on a small runner. `npm run verify:live` confirms the production release marker, exact root bundle, and JavaScript asset in one request batch; a deployment is not confirmed until it passes.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A["React note workspace in the browser"] <-->|"Read and save this device's note"| B["Browser storage"]
+    A --> C["Optional on-device question answering"]
+    A --> D["Preview imports, exports and received notes"]
+    E["Worker: serve static app and pairing API"] --> A
+    E --> F["Pairing Room: temporary transfer state"]
+```
+
+## Local setup
+
+```mermaid
+flowchart TD
+    A["Node.js and npm"] --> B["npm ci"]
+    B --> C["npm run dev: local editing"]
+    B --> D["npm run build: type check and bundle"]
+    D --> E["npm run preview -- --port 4173"]
+    E --> F["npm run test:quick"]
+```
