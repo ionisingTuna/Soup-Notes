@@ -1,5 +1,7 @@
 # Soup Notes
 
+[Watch the 8 second promo](promo/promo.mp4)
+
 One note. One line per fact, note, or to-do. This is a brutalist, local-first web app: no sign-in, cloud AI, analytics, or server database.
 
 ## What this proves
