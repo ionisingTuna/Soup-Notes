@@ -1,5 +1,7 @@
 # Soup Notes
 
+https://github.com/user-attachments/assets/c386d7c6-7822-4969-ab84-c299d320cd36
+
 [Watch the 8 second promo](promo/promo.mp4)
 
 One note. One line per fact, note, or to-do. This is a brutalist, local-first web app: no sign-in, cloud AI, analytics, or server database.
