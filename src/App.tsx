@@ -15,7 +15,7 @@ import { readTombstones, recordTombstones, sealedKey, noteRevision, writeNote, m
 import { birthdayAnswer,birthdayEntries,isBirthdayList } from './birthdays';
 import release from '../public/release.json';
 import { AiError, describeFailure } from './ai-errors';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BackupTools } from './BackupTools';
 import { LineContent } from './note-tools';
 import { dueDate,isDueSoon,lineCount } from './note-rules';
@@ -453,10 +453,21 @@ export default function App() {
     }
   }
 
-  const open = data.lines.filter(line => /^\[ \]\s/.test(line.text));
-  const staleLines = data.lines.filter(line => stale(line, clock));
+  const open = useMemo(() => data.lines.filter(line => /^\[ \]\s/.test(line.text)), [data.lines]);
   const displayed = clock;
-  const visible = rank(focusId ? open.filter(line=>line.id===focusId) : data.lines.filter(line => !line.archiveDivider && (!dueOnly || isDueSoon(line.text,clock)) && (!staleOnly || stale(line, clock)) && (!tasksOnly || open.includes(line)) && (!filter.trim() || matches(plainLine(line),filter))));
+  const filterTerm = filter.trim();
+  const filterClock = dueOnly || staleOnly ? clock : 0;
+  const staleLines = useMemo(() => data.lines.filter(line => stale(line, clock)), [data.lines, clock]);
+  const visible = useMemo(() => {
+    if (focusId) return rank(open.filter(line => line.id === focusId));
+    const openLines = tasksOnly ? new Set(open) : null;
+    return rank(data.lines.filter(line =>
+      !line.archiveDivider &&
+      (!dueOnly || isDueSoon(line.text, filterClock)) &&
+      (!staleOnly || stale(line, filterClock)) &&
+      (!openLines || openLines.has(line)) &&
+      (!filterTerm || matches(plainLine(line), filterTerm))));
+  }, [data.lines, open, focusId, dueOnly, staleOnly, tasksOnly, filterTerm, filterClock]);
   const moveTop = (line: Line) => {
     const rest=data.lines.filter(l=>l.id!==line.id);
     const pins=rest.filter(l=>l.pinned);
