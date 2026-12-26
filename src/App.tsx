@@ -363,7 +363,9 @@ export default function App() {
   function cancel() {
     ++job.current; inFlight.current = false; cancelAi(); setBusy(false); setAi({kind: 'idle'}); setNotice('Stopped. Your note is unchanged.');
   }
-  const askableLines=data.lines.filter(line=>!line.archiveDivider && (!scope || !data.lines.some(l=>l.id===scope) || line.id===scope));
+  const noteLines=useMemo(()=>data.lines.filter(line=>!line.archiveDivider),[data.lines]);
+  const activeScope=scope&&noteLines.some(line=>line.id===scope)?scope:'';
+  const askableLines=useMemo(()=>activeScope?noteLines.filter(line=>line.id===activeScope):noteLines,[noteLines,activeScope]);
   const birthdayFromNote=(q:string)=>birthdayAnswer(q,askableLines.map(line=>({id:line.id,text:plainLine(line)})));
   async function ask(mode: 'setup' | 'ask' | 'suggest', q = question.trim(), tierOverride?: 'standard'|'strong') {
     const tier = tierOverride ?? aiTier;
@@ -371,33 +373,33 @@ export default function App() {
     if(mode==='ask'){
       const who=personQuestion(q);
       if(who){setAnswer(null);setCountAnswer('');setFromAnswer('');
-        const sources=data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)}));
-        const category=categoryLines(who,data.lines.filter(line=>!line.archiveDivider));
+        const sources=askableLines.map(line=>({id:line.id,text:plainLine(line)}));
+        const category=categoryLines(who,askableLines);
         setPersonList({who,lines:category?category.map(line=>({id:line.id,text:plainLine(line)})):personNotes(who,sources)});return;}
       if(isBirthdayList(q)){
-        const entries=birthdayEntries(data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})));
+        const entries=birthdayEntries(askableLines.map(line=>({id:line.id,text:plainLine(line)})));
         setCountAnswer('');setFromAnswer('');setAnswer(null);setBirthdayList(entries);return;
       }
-      const category=categoryLines(q,data.lines);
+      const category=categoryLines(q,askableLines);
       if(category){
         setCountAnswer('');setFromAnswer('');
         const sources=category.map(line=>({id:line.id,text:plainLine(line)}));
         bump(sources.map(s=>s.id));setAnswer({kind:'related',sources});return;
       }
-      const lastTime=lastTimeAnswer(q,data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line),date:line.date,created:line.created})));
+      const lastTime=lastTimeAnswer(q,askableLines.map(line=>({id:line.id,text:plainLine(line),date:line.date,created:line.created})));
       if(lastTimeQuestion(q)){
         setCountAnswer('');setFromAnswer('');
         if(lastTime&&lastTime.kind==='ok'){const result:AnswerResult={kind:'ok',answer:lastTime.answer,sources:[lastTime.source]};bump([lastTime.source.id]);setAnswer(result);return;}
         setAnswer({kind:'low'});return;
       }
-      const yesNo=yesNoAnswer(q,data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})));
+      const yesNo=yesNoAnswer(q,askableLines.map(line=>({id:line.id,text:plainLine(line)})));
       if(yesNoQuestion(q)&&(!yesNo||yesNo.kind==='none')){setCountAnswer('');setFromAnswer('');setAnswer({kind:'low'});return;}
       if(yesNo&&(yesNo.kind==='ok'||yesNo.kind==='conflict')){
         setCountAnswer('');setFromAnswer('');
         const result:AnswerResult=yesNo.kind==='ok'?{kind:'ok',answer:yesNo.answer,sources:[yesNo.hits[0]]}:{kind:'conflict',sources:yesNo.hits};
         bump(result.sources.map(s=>s.id));setAnswer(result);return;
       }
-      const born=bornAnswer(q,data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})));
+      const born=bornAnswer(q,askableLines.map(line=>({id:line.id,text:plainLine(line)})));
       if(born&&(born.kind==='ok'||born.kind==='conflict')){
         setCountAnswer('');setFromAnswer('');
         const result:AnswerResult=born.kind==='ok'?{kind:'ok',answer:born.answer,sources:[born.hits[0].source]}:{kind:'conflict',sources:born.hits.map(h=>h.source)};
@@ -411,23 +413,23 @@ export default function App() {
         if(result.kind==='ok'||result.kind==='conflict')bump(result.sources.map(s=>s.id));
         setAnswer(result);return;
       }
-      const relation=relationAnswer(q,data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)})));
+      const relation=relationAnswer(q,askableLines.map(line=>({id:line.id,text:plainLine(line)})));
       if(relation&&(relation.kind==='ok'||relation.kind==='conflict')){
         setCountAnswer('');setFromAnswer('');
         const result:AnswerResult=relation.kind==='ok'?{kind:'ok',answer:relation.hits[0].answer,sources:[relation.hits[0].source]}:{kind:'conflict',sources:relation.hits.map(h=>h.source)};
         bump(result.sources.map(s=>s.id));setAnswer(result);return;
       }
-      const counted=lineCount(q,data.lines.filter(line=>!line.archiveDivider&&(!scope||line.id===scope)).map(line=>line.text));
+      const counted=lineCount(q,askableLines.map(line=>line.text));
       if(counted){setAnswer(null);setCountAnswer(counted);return;}
     }
     setCountAnswer('');
     if (inFlight.current || (mode !== 'setup' && !setup) || (mode === 'ask' && !q)) return;
-    if (mode !== 'setup' && !data.lines.some(line=>!scope || !data.lines.some(l=>l.id===scope) || line.id===scope)) { setAnswer({kind:'empty'}); return; }
+    if (mode !== 'setup' && !(mode==='ask'?askableLines:noteLines).length) { setAnswer({kind:'empty'}); return; }
     inFlight.current = true;
     const id = ++job.current;
     const started = version.current;
-    const lines = mode==='setup' ? [] : data.lines.filter(line=>!line.archiveDivider && (mode!=='ask'||!scope||!data.lines.some(l=>l.id===scope)||line.id===scope));
-    const cacheKey=JSON.stringify([scope,q]);
+    const lines = mode==='setup' ? [] : mode==='ask' ? askableLines : noteLines;
+    const cacheKey=JSON.stringify([activeScope,q]);
     setBusy(true); setAnswer(null); setFromAnswer(''); setNotice('');
     if (mode === 'setup') {setAi({ kind:'loading', loaded:0, total:downloadBytes(tiers[aiTier].models) }); void navigator.storage?.persist?.().catch(()=>{});}
     try {
@@ -660,8 +662,8 @@ export default function App() {
       </section>
       <section className="box ask-box" aria-labelledby="ask">
         <h2 id="ask" tabIndex={-1}>ASK YOUR NOTE</h2>
-        <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question…" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question) && !isBirthdayList(question) && !personQuestion(question) && !relationQuery(question) && !bornQuestion(question) && !categoryLines(question,data.lines) && !yesNoQuestion(question) && !lastTimeQuestion(question))}>ASK</button></form>
-        {scope && data.lines.some(line=>line.id===scope) && <div className="row wrap small"><span>Asking about one line.</span><button className="secondary" onClick={()=>setScope('')}>ASK WHOLE NOTE</button></div>}
+        <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question…" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question) && !isBirthdayList(question) && !personQuestion(question) && !relationQuery(question) && !bornQuestion(question) && !categoryLines(question,askableLines) && !yesNoQuestion(question) && !lastTimeQuestion(question))}>ASK</button></form>
+        {activeScope && <div className="row wrap small"><span>Asking about one line.</span><button className="secondary" onClick={()=>setScope('')}>ASK WHOLE NOTE</button></div>}
 
         <div className="row wrap small">{(['standard','strong'] as const).map(t=><button key={t} className="secondary" aria-pressed={aiTier===t} onClick={()=>{setAiTier(t);if(!(setup&&setting('soup-ai-installed-tier')===t))void ask('setup',undefined,t);}} disabled={busy||(setup&&setting('soup-ai-installed-tier')===t)}>{t==='standard'?`STANDARD · ${megabytes(downloadBytes(tiers.standard.models))} MB`:`STRONGER · ${megabytes(downloadBytes(tiers.strong.models))} MB`}{setup&&setting('soup-ai-installed-tier')===t?' ✓':''}</button>)}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>
         <div className="row wrap small"><button className="secondary" aria-pressed={learn!==null} onClick={()=>{setLearn(learn===null?nextPrompt():null);setLearnAnswer('');}}>ASK ME SOMETHING</button></div>
