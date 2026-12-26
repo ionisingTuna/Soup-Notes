@@ -540,7 +540,7 @@ export default function App() {
   const merge=preview?.mode==='merge'?compareIncoming(data.lines,preview.lines):null;
   const filterLabel = focusId ? 'Showing one open to-do' : staleOnly ? 'Showing lines untouched for 90 days' : [dueOnly ? 'due soon or overdue' : '', tasksOnly ? 'open to-dos' : '', filter.trim() ? `matches for “${filter.trim()}”` : ''].filter(Boolean).join(' · ');
   function showAll(){setFilter('');setTasksOnly(false);setFocusId('');setStaleOnly(false);setDueOnly(false);}
-  function openAsk(focus=false){requestAnimationFrame(()=>{const el=document.querySelector<HTMLElement>(focus?'[aria-label="Question"]':'#ask');el?.focus({preventScroll:true});el?.scrollIntoView({block:'center'});});}
+  function openAsk(focus=false){setMobileTab('ask');requestAnimationFrame(()=>{const el=document.querySelector<HTMLElement>(focus?'[aria-label="Question"]':'#ask');el?.focus({preventScroll:true});el?.scrollIntoView({block:'center'});});}
   function nextPrompt(){
    const all=learnPrompts.map((_,i)=>i);
    let stored:unknown;
