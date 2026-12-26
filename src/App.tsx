@@ -105,6 +105,8 @@ export default function App() {
       current.current = next;
       setData(next.note);
       setFailure(next.error);
+      setScope(previous=>previous&&next.note.lines.some(line=>line.id===previous&&!line.archiveDivider)?previous:'');
+      setFromAnswer('');setCountAnswer('');
       setBirthdayList(null);setPersonList(null);setAnswer(null);
       setSuggestions([]);
       setEditing(null);
@@ -188,6 +190,7 @@ export default function App() {
       setData(next);
       setFailure(false);
       if (kind !== 'use') {
+        setScope(previous=>previous&&lines.some(line=>line.id===previous&&!line.archiveDivider)?previous:'');
         setFromAnswer('');
         setCountAnswer('');
         answerCache.current.clear();
