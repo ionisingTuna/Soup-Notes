@@ -202,8 +202,8 @@ export default function App() {
     }
   }
 
-  function add(allowDuplicate = false, kind:'note'|'todo'='note', preset?:string) {
-    const captured = (preset ?? entryRef.current?.value ?? entry).replace(/[\u2028\u2029]/g,' ').trim();
+  function add(allowDuplicate = false, kind:'note'|'todo'='note') {
+    const captured = (entryRef.current?.value ?? entry).replace(/[\u2028\u2029]/g,' ').trim();
     if (!captured) return;
     const text=kind==='todo' && !/^\[[xX ]\]\s/.test(captured)?`[ ] ${captured}`:captured;
     const lines=current.current.note.lines;
@@ -553,6 +553,22 @@ export default function App() {
    setSetting('soup-learn-asked',JSON.stringify(open.length?[...asked,pick]:[pick]));
    return pick;
   }
+  function savePromptAnswer(){
+    if(learn===null)return;
+    const response=learnAnswer.replace(/[\u2028\u2029]/g,' ').trim();
+    if(!response)return;
+    const prompt=learnPrompts[learn];
+    const text=/^(?:no|nope|nah|none|nothing)$/i.test(response)&&prompt[3]?prompt[3]:prompt[2].replace('{a}',()=>response[0].toUpperCase()+response.slice(1));
+    const lines=current.current.note.lines;
+    if(lines.some(line=>line.text===text))setNotice('That answer is already in your note.');
+    else {
+      if(!commit([...lines,newLine(text)]))return;
+      setNotice('');
+    }
+    setLearnAnswer('');
+    setLearn(nextPrompt());
+    requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[aria-label="Your answer"]')?.focus());
+  }
   function backToNotes(focus=false){requestAnimationFrame(()=>{const el=focus?entryRef.current:document.querySelector<HTMLElement>('#note');el?.focus({preventScroll:true});el?.scrollIntoView({block:'nearest'});});}
   function backToAnswer(id:string){setMobileTab('ask');requestAnimationFrame(()=>{const source=document.getElementById(`source-${id}`);source?.focus({preventScroll:true});source?.scrollIntoView({block:'center'});});setFromAnswer('');}
   const formatBytes=(n:number)=>n<1000?`${n} B`:n<1_000_000?`${(n/1000).toFixed(1)} KB`:`${(n/1_000_000).toFixed(1)} MB`;
@@ -649,7 +665,7 @@ export default function App() {
 
         <div className="row wrap small">{(['standard','strong'] as const).map(t=><button key={t} className="secondary" aria-pressed={aiTier===t} onClick={()=>{setAiTier(t);if(!(setup&&setting('soup-ai-installed-tier')===t))void ask('setup',undefined,t);}} disabled={busy||(setup&&setting('soup-ai-installed-tier')===t)}>{t==='standard'?`STANDARD · ${megabytes(downloadBytes(tiers.standard.models))} MB`:`STRONGER · ${megabytes(downloadBytes(tiers.strong.models))} MB`}{setup&&setting('soup-ai-installed-tier')===t?' ✓':''}</button>)}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>
         <div className="row wrap small"><button className="secondary" aria-pressed={learn!==null} onClick={()=>{setLearn(learn===null?nextPrompt():null);setLearnAnswer('');}}>ASK ME SOMETHING</button></div>
-        {learn!==null&&<form onSubmit={e=>{e.preventDefault();const answer=learnAnswer.trim();if(!answer)return;add(false,undefined,/^(?:no|nope|nah|none|nothing)$/i.test(answer)&&learnPrompts[learn][3]?learnPrompts[learn][3]:learnPrompts[learn][2].replace('{a}',answer[0].toUpperCase()+answer.slice(1)));setLearnAnswer('');setLearn(nextPrompt());requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[aria-label="Your answer"]')?.focus());}}>
+        {learn!==null&&<form onSubmit={e=>{e.preventDefault();savePromptAnswer();}}>
          <p><strong>{learnPrompts[learn][1]}</strong></p>
          <div className="row capture-row"><input aria-label="Your answer" value={learnAnswer} onChange={e=>setLearnAnswer(e.target.value)} autoComplete="off" maxLength={240}/><button type="submit" disabled={!learnAnswer.trim()}>SAVE ANSWER</button></div>
          <div className="row wrap small"><button type="button" className="secondary" onClick={()=>{setLearnAnswer('');setLearn(nextPrompt());}}>SKIP</button><button type="button" className="secondary" onClick={()=>{setLearn(null);setLearnAnswer('');}}>DONE</button></div>
