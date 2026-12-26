@@ -542,12 +542,15 @@ export default function App() {
   function showAll(){setFilter('');setTasksOnly(false);setFocusId('');setStaleOnly(false);setDueOnly(false);}
   function openAsk(focus=false){requestAnimationFrame(()=>{const el=document.querySelector<HTMLElement>(focus?'[aria-label="Question"]':'#ask');el?.focus({preventScroll:true});el?.scrollIntoView({block:'center'});});}
   function nextPrompt(){
-   const asked:number[]=JSON.parse(setting('soup-learn-asked')||'[]');
-   const openIdx=learnPrompts.map((_,i)=>i).filter(i=>!asked.includes(i));
-   const pool=openIdx.length?openIdx:learnPrompts.map((_,i)=>i);
+   const all=learnPrompts.map((_,i)=>i);
+   let stored:unknown;
+   try{stored=JSON.parse(setting('soup-learn-asked')||'[]');}catch{stored=[];}
+   const valid=Array.isArray(stored)?stored.filter((i):i is number=>Number.isInteger(i)&&i>=0&&i<all.length):[];
+   const asked=[...new Set(valid)];
+   const open=all.filter(i=>!asked.includes(i));
+   const pool=open.length ? open : all.length<2 ? all : all.filter(i=>i!==valid.at(-1));
    const pick=pool[Math.floor(Math.random()*pool.length)];
-   if(!openIdx.length)setSetting('soup-learn-asked','[]');
-   setSetting('soup-learn-asked',JSON.stringify([...asked,pick].slice(-learnPrompts.length)));
+   setSetting('soup-learn-asked',JSON.stringify(open.length?[...asked,pick]:[pick]));
    return pick;
   }
   function backToNotes(focus=false){requestAnimationFrame(()=>{const el=focus?entryRef.current:document.querySelector<HTMLElement>('#note');el?.focus({preventScroll:true});el?.scrollIntoView({block:'nearest'});});}
@@ -649,7 +652,7 @@ export default function App() {
         {learn!==null&&<form onSubmit={e=>{e.preventDefault();const answer=learnAnswer.trim();if(!answer)return;add(false,undefined,/^(?:no|nope|nah|none|nothing)$/i.test(answer)&&learnPrompts[learn][3]?learnPrompts[learn][3]:learnPrompts[learn][2].replace('{a}',answer[0].toUpperCase()+answer.slice(1)));setLearnAnswer('');setLearn(nextPrompt());requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[aria-label="Your answer"]')?.focus());}}>
          <p><strong>{learnPrompts[learn][1]}</strong></p>
          <div className="row capture-row"><input aria-label="Your answer" value={learnAnswer} onChange={e=>setLearnAnswer(e.target.value)} autoComplete="off" maxLength={240}/><button type="submit" disabled={!learnAnswer.trim()}>SAVE ANSWER</button></div>
-         <div className="row wrap small"><button type="button" className="secondary" onClick={()=>setLearn(nextPrompt())}>SKIP</button><button type="button" className="secondary" onClick={()=>{setLearn(null);setLearnAnswer('');}}>DONE</button></div>
+         <div className="row wrap small"><button type="button" className="secondary" onClick={()=>{setLearnAnswer('');setLearn(nextPrompt());}}>SKIP</button><button type="button" className="secondary" onClick={()=>{setLearn(null);setLearnAnswer('');}}>DONE</button></div>
         </form>}
         {!setup && !busy && <p className="meta">One-time download kept on this device. Standard is recommended; Stronger has a bigger retriever but is slower per question.</p>}
         {setup && !busy && ai.kind !== 'error' && <p className="meta">ON-DEVICE AI SET UP · {tiers[aiTier].label} · Works offline while this browser keeps its files.</p>}
