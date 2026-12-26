@@ -652,7 +652,7 @@ export default function App() {
       {newVersion&&<p className="notice" role="status">New version available. <button className="secondary" onClick={()=>location.reload()}>RELOAD APP</button></p>}
       <div className="top-controls no-print">
       <section className="box capture-box" aria-label="Add to your note">
-        <form className="capture-row capture-inline" onSubmit={e=>{e.preventDefault();add();}}>
+        <form className="capture-row capture-inline" onSubmit={e=>{e.preventDefault();add(false,mobileTab==='todos'&&matchMedia('(max-width:849px)').matches?'todo':'note');}}>
           <input aria-label="New line" ref={entryRef} value={entry} onChange={e=>{setEntry(e.target.value);setDuplicate(null);}} onPaste={e=>{const text=e.clipboardData.getData('text/plain');if (/\r|\n|\u2028|\u2029/u.test(text.trim())) {e.preventDefault();previewText(text,'append');}}} maxLength={240} autoComplete="off" spellCheck={false} placeholder="Write a line" />
           <button type="submit" className="add-note">ADD NOTE</button><button type="button" className="secondary add-todo" onClick={()=>add(false,'todo')}>ADD TO-DO</button>
         </form>
