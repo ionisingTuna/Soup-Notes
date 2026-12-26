@@ -91,6 +91,7 @@ export default function App() {
   const job = useRef(0);
   const inFlight = useRef(false);
   const version = useRef(0);
+  const answerScopeVersion = useRef(0);
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 60_000);
@@ -428,6 +429,8 @@ export default function App() {
     inFlight.current = true;
     const id = ++job.current;
     const started = version.current;
+    const startedScope = answerScopeVersion.current;
+    const scopeChanged = () => mode === 'ask' && startedScope !== answerScopeVersion.current;
     const lines = mode==='setup' ? [] : mode==='ask' ? askableLines : noteLines;
     const cacheKey=JSON.stringify([activeScope,q]);
     setBusy(true); setAnswer(null); setFromAnswer(''); setNotice('');
@@ -437,7 +440,7 @@ export default function App() {
       if (job.current !== id) return;
       setAi({kind:'ready'});
       if (mode === 'setup') { setSetup(true); setSetting('soup-ai-ready-v4','yes'); setSetting('soup-ai-installed-tier',aiTier); }
-      if (started !== version.current) return;
+      if (started !== version.current || scopeChanged()) return;
       if (result?.kind === 'suggestions') {setSuggestions(result.questions); if(!result.questions.length) setNotice('No reliable suggested questions found in these lines yet.');}
       else if (result) {
         if (result.kind === 'ok' || result.kind === 'conflict') bump(result.sources.map(s => s.id));
@@ -449,6 +452,7 @@ export default function App() {
       }
     } catch (error) {
       if (job.current !== id) return;
+      if (scopeChanged()) {setAi({kind:'idle'});return;}
       setAi({ kind:'error', message: describeFailure(error instanceof AiError ? error.failure : {code:'answer'}, navigator.onLine) });
     } finally {
       if (job.current === id) { inFlight.current = false; setBusy(false); }
@@ -542,6 +546,12 @@ export default function App() {
   const merge=preview?.mode==='merge'?compareIncoming(data.lines,preview.lines):null;
   const filterLabel = focusId ? 'Showing one open to-do' : staleOnly ? 'Showing lines untouched for 90 days' : [dueOnly ? 'due soon or overdue' : '', tasksOnly ? 'open to-dos' : '', filter.trim() ? `matches for “${filter.trim()}”` : ''].filter(Boolean).join(' · ');
   function showAll(){setFilter('');setTasksOnly(false);setFocusId('');setStaleOnly(false);setDueOnly(false);}
+  function changeAnswerScope(next:string){
+    if(next===scope)return;
+    answerScopeVersion.current++;
+    setScope(next);
+    setAnswer(null);setBirthdayList(null);setPersonList(null);setCountAnswer('');setFromAnswer('');
+  }
   function openAsk(focus=false){setMobileTab('ask');requestAnimationFrame(()=>{const el=document.querySelector<HTMLElement>(focus?'[aria-label="Question"]':'#ask');el?.focus({preventScroll:true});el?.scrollIntoView({block:'center'});});}
   function nextPrompt(){
    const all=learnPrompts.map((_,i)=>i);
@@ -608,7 +618,7 @@ export default function App() {
             </form> : <>
               <div>{/(?:https?:\/\/|#[\p{L}\p{N}_-])/u.test(line.text) ? <div className="line-text"><LineContent text={plainLine(line)} tag={tag=>{showAll();setFilter(tag);}}/></div> : <button className="line-text" title="Edit line" onClick={()=>{setRowMenu('');setEditing({id:line.id,text:line.text,date:line.date});}}>{plainLine(line)}</button>}{line.created&&<small className="line-meta">Added {new Date(line.created).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}</small>}</div>
               <div className="line-actions small"><button className="secondary edit-quick" aria-label={`Edit line: ${line.text}`} onClick={()=>{setRowMenu('');setEditing({id:line.id,text:line.text,date:line.date});}}>EDIT</button>{isTask(line)&&<button className="secondary" onClick={()=>toggleDone(line)} aria-label={`Toggle to-do: ${line.text}`}>{/^\[[xX]\]\s/.test(line.text)?'REOPEN':/^\[ \]\s/.test(line.text)?'DONE':'TO-DO'}</button>}<button type="button" className="secondary delete-line" aria-label={`Delete line: ${line.text}`} title="Delete line" onClick={()=>deleteLine(line)}><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button><button className="secondary row-menu" aria-label={`Actions for: ${line.text}`} aria-expanded={rowMenu===line.id} onClick={()=>setRowMenu(rowMenu===line.id?'':line.id)}>•••</button>{dueOnly&&dueDate(line.text)&&<span>DUE {dueDate(line.text)}</span>}{heatmap && <span title="AI citations and explicit jumps" className="uses" aria-label={`${line.uses} uses`}>{line.uses ? `${'■'.repeat(Math.min(5,line.uses))} ${line.uses}` : '0 USES'}</span>}</div>
-              {rowMenu===line.id && <div className="row wrap small row-options">{!isTask(line)&&<button className="secondary" onClick={()=>{toggleDone(line);setRowMenu('');}}>MAKE TO-DO</button>}<button className="secondary" aria-label={`Move to top: ${line.text}`} disabled={!!line.pinned} onClick={()=>{moveTop(line);setRowMenu('');}}>MOVE TO TOP</button><button className="secondary" aria-label={`${line.pinned?'Unpin':'Pin'}: ${line.text}`} aria-pressed={!!line.pinned} onClick={()=>{togglePin(line);setRowMenu('');}}>{line.pinned?'UNPIN':'PIN'}</button><button className="secondary" onClick={()=>{setScope(line.id);setRowMenu('');openAsk(true);}}>ASK ABOUT THIS LINE</button></div>}
+              {rowMenu===line.id && <div className="row wrap small row-options">{!isTask(line)&&<button className="secondary" onClick={()=>{toggleDone(line);setRowMenu('');}}>MAKE TO-DO</button>}<button className="secondary" aria-label={`Move to top: ${line.text}`} disabled={!!line.pinned} onClick={()=>{moveTop(line);setRowMenu('');}}>MOVE TO TOP</button><button className="secondary" aria-label={`${line.pinned?'Unpin':'Pin'}: ${line.text}`} aria-pressed={!!line.pinned} onClick={()=>{togglePin(line);setRowMenu('');}}>{line.pinned?'UNPIN':'PIN'}</button><button className="secondary" onClick={()=>{changeAnswerScope(line.id);setRowMenu('');openAsk(true);}}>ASK ABOUT THIS LINE</button></div>}
               {fromAnswer===line.id && <button className="secondary back-answer" onClick={()=>backToAnswer(line.id)}>BACK TO ANSWER</button>}
 
             </>}
@@ -663,7 +673,7 @@ export default function App() {
       <section className="box ask-box" aria-labelledby="ask">
         <h2 id="ask" tabIndex={-1}>ASK YOUR NOTE</h2>
         <form className="row capture-row" onSubmit={e=>{e.preventDefault();void ask('ask');}}><input aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question…" autoComplete="off" spellCheck={false} maxLength={240}/><button type="submit" disabled={busy || (!setup && !lineCount(question,[]) && !birthdayFromNote(question) && !isBirthdayList(question) && !personQuestion(question) && !relationQuery(question) && !bornQuestion(question) && !categoryLines(question,askableLines) && !yesNoQuestion(question) && !lastTimeQuestion(question))}>ASK</button></form>
-        {activeScope && <div className="row wrap small"><span>Asking about one line.</span><button className="secondary" onClick={()=>setScope('')}>ASK WHOLE NOTE</button></div>}
+        {activeScope && <div className="row wrap small"><span>Asking about one line.</span><button className="secondary" onClick={()=>changeAnswerScope('')}>ASK WHOLE NOTE</button></div>}
 
         <div className="row wrap small">{(['standard','strong'] as const).map(t=><button key={t} className="secondary" aria-pressed={aiTier===t} onClick={()=>{setAiTier(t);if(!(setup&&setting('soup-ai-installed-tier')===t))void ask('setup',undefined,t);}} disabled={busy||(setup&&setting('soup-ai-installed-tier')===t)}>{t==='standard'?`STANDARD · ${megabytes(downloadBytes(tiers.standard.models))} MB`:`STRONGER · ${megabytes(downloadBytes(tiers.strong.models))} MB`}{setup&&setting('soup-ai-installed-tier')===t?' ✓':''}</button>)}{busy&&<button className="secondary" onClick={cancel}>STOP AI</button>}</div>
         <div className="row wrap small"><button className="secondary" aria-pressed={learn!==null} onClick={()=>{setLearn(learn===null?nextPrompt():null);setLearnAnswer('');}}>ASK ME SOMETHING</button></div>
