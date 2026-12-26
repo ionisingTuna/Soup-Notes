@@ -15,7 +15,7 @@ import { readTombstones, recordTombstones, sealedKey, noteRevision, writeNote, m
 import { birthdayAnswer,birthdayEntries,isBirthdayList } from './birthdays';
 import release from '../public/release.json';
 import { AiError, describeFailure } from './ai-errors';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackupTools } from './BackupTools';
 import { LineContent } from './note-tools';
 import { dueDate,isDueSoon,lineCount } from './note-rules';
@@ -92,6 +92,8 @@ export default function App() {
   const inFlight = useRef(false);
   const version = useRef(0);
   const answerScopeVersion = useRef(0);
+  const precomputeJob=useRef(0);
+  const precomputeActive=useRef<number|null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 60_000);
@@ -371,6 +373,11 @@ export default function App() {
   const activeScope=scope&&noteLines.some(line=>line.id===scope)?scope:'';
   const askableLines=useMemo(()=>activeScope?noteLines.filter(line=>line.id===activeScope):noteLines,[noteLines,activeScope]);
   const birthdayFromNote=(q:string)=>birthdayAnswer(q,askableLines.map(line=>({id:line.id,text:plainLine(line)})));
+  const retirePrecompute=useCallback((id?:number)=>{
+    if(id!==undefined&&precomputeJob.current!==id)return;
+    precomputeJob.current++;
+    if(precomputeActive.current!==null){precomputeActive.current=null;cancelAi();}
+  },[]);
   async function ask(mode: 'setup' | 'ask' | 'suggest', q = question.trim(), tierOverride?: 'standard'|'strong') {
     const tier = tierOverride ?? aiTier;
     setBirthdayList(null);setPersonList(null);
@@ -430,6 +437,8 @@ export default function App() {
     if (inFlight.current || (mode !== 'setup' && !setup) || (mode === 'ask' && !q)) return;
     if (mode !== 'setup' && !(mode==='ask'?askableLines:noteLines).length) { setAnswer({kind:'empty'}); return; }
     inFlight.current = true;
+    // The worker has one reply handler. Stop background work before asking it anything else.
+    retirePrecompute();
     const id = ++job.current;
     const started = version.current;
     const startedScope = answerScopeVersion.current;
@@ -588,13 +597,14 @@ export default function App() {
   function backToAnswer(id:string){setMobileTab('ask');requestAnimationFrame(()=>{const source=document.getElementById(`source-${id}`);source?.focus({preventScroll:true});source?.scrollIntoView({block:'center'});});setFromAnswer('');}
   const formatBytes=(n:number)=>n<1000?`${n} B`:n<1_000_000?`${(n/1000).toFixed(1)} KB`:`${(n/1_000_000).toFixed(1)} MB`;
   useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),5000);return()=>clearTimeout(t);},[notice]);
-  const precomputeJob=useRef(0);
   useEffect(()=>{
    if(!setup||busy||!data.lines.length)return;
    answerCache.current.clear();
    const id=++precomputeJob.current;
    const scoped=()=>data.lines.filter(line=>!line.archiveDivider).map(line=>({id:line.id,text:plainLine(line)}));
    const t=setTimeout(async()=>{
+    if(inFlight.current||id!==precomputeJob.current)return;
+    precomputeActive.current=id;
     try{
      const suggestion=await runAi(()=>{},{mode:'suggest',question:'',lines:scoped(),tier:aiTier});
      if(id!==precomputeJob.current||!suggestion||suggestion.kind!=='suggestions')return;
@@ -607,9 +617,10 @@ export default function App() {
       if(result&&result.kind!=='suggestions'){if(answerCache.current.size>=30)answerCache.current.delete(answerCache.current.keys().next().value!);answerCache.current.set(key,result);}
      }
     }catch{/* pre-caching is best effort */}
+    finally{if(precomputeActive.current===id)precomputeActive.current=null;}
    },5000);
-   return()=>clearTimeout(t);
-  },[setup,busy,data.updated,aiTier]);
+   return()=>{clearTimeout(t);retirePrecompute(id);};
+  },[setup,busy,data.updated,aiTier,retirePrecompute]);
   const saveLabel = failure ? 'SAVE UNAVAILABLE' : 'ENCRYPTED ON THIS DEVICE';
   const renderLines=(rows:Line[])=>(
         <ol className="lines">
