@@ -486,9 +486,18 @@ export default function App() {
   const sourceAge = (id:string) => {
     const line=data.lines.find(l=>l.id===id);
     if(!line?.date && !line?.created) return 'Age unavailable';
-    const stamp=line.date ? new Date(`${line.date}T00:00:00`).getTime() : Date.parse(line.created!);
-    const age=Math.floor((line.date ? displayed-stamp : Math.max(0,displayed-stamp))/86_400_000);
-    if(!Number.isFinite(age)) return 'Age unavailable';
+    let age:number;
+    if(line.date){
+      const dated=new Date(`${line.date}T00:00:00Z`);
+      if(!Number.isFinite(+dated)||dated.toISOString().slice(0,10)!==line.date) return 'Age unavailable';
+      const today=new Date(displayed);
+      today.setTime(displayed-today.getTimezoneOffset()*60_000);
+      const todayStamp=Date.parse(`${today.toISOString().slice(0,10)}T00:00:00Z`);
+      age=(todayStamp-+dated)/86_400_000;
+    }else{
+      age=Math.floor(Math.max(0,displayed-Date.parse(line.created!))/86_400_000);
+      if(!Number.isFinite(age)) return 'Age unavailable';
+    }
     return age<0 ? `Dated ${line.date}` : age===0 ? 'Today' : `${age} day${age===1?'':'s'} old`;
   };
   function answerText(result:AnswerResult){

@@ -28,5 +28,15 @@
         "PairingRoom"
       ]
     }
-  ]
+  ],
+  "previews": {
+    "durable_objects": {
+      "bindings": [
+        {
+          "name": "PAIRINGS",
+          "class_name": "PairingRoom"
+        }
+      ]
+    }
+  }
 }
